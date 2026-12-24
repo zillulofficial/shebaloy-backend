@@ -2,7 +2,9 @@ import type { Permission } from "../../config/permissions.js";
 import { addDays, localDate } from "../../utils/time.js";
 import { AppointmentModel } from "../appointment/appointment.model.js";
 import { appointmentPeople } from "../appointment/appointment.service.js";
+import { AuditLogModel } from "../audit-log/auditLog.model.js";
 import { InvoiceModel } from "../billing/invoice.model.js";
+import { DepartmentModel } from "../department/department.model.js";
 import { DoctorModel } from "../doctor/doctor.model.js";
 import { LabOrderModel } from "../lab/lab.model.js";
 import { PatientModel } from "../patient/patient.model.js";
@@ -22,6 +24,9 @@ const outstanding = async () => {
   return { due: row?.due ?? 0, count: row?.count ?? 0 };
 };
 
+/** The last changes. Sign-ins and opened records stay in the audit log itself. */
+const latestActivity = () => AuditLogModel.find({ action: { $not: /^(auth|record)\.|\.view$/ } }).sort({ createdAt: -1 }).limit(6).select("actorName description createdAt").lean();
+
 /** The home page follows what the person may do, so a changed role still gets a home that fits. */
 export async function getDashboard(user: UserDoc, permissions: readonly Permission[]) {
   const today = localDate();
@@ -36,8 +41,8 @@ export async function getDashboard(user: UserDoc, permissions: readonly Permissi
     return { kind: "lab", requested, collected, completed };
   }
   if (["report.view", "appointment.view", "billing.view", "room.view"].every((p) => has(p as Permission))) {
-    const [patients, doctors, report, bedUse, unpaid, queue] = await Promise.all([PatientModel.countDocuments({ isArchived: false }), DoctorModel.countDocuments({ isActive: true }), buildReport(addDays(today, -29), today), beds(), outstanding(), appointmentsOn(today)]);
-    return { kind: "overview", patients, doctors, report, beds: bedUse, unpaid, queue };
+    const [patients, doctors, departments, report, bedUse, unpaid, queue, activity] = await Promise.all([PatientModel.countDocuments({ isArchived: false }), DoctorModel.countDocuments({ isActive: true }), DepartmentModel.countDocuments({ isActive: true }), buildReport(addDays(today, -29), today), beds(), outstanding(), appointmentsOn(today), has("audit.view") ? latestActivity() : undefined]);
+    return { kind: "overview", patients, doctors, departments, report, beds: bedUse, unpaid, queue, activity };
   }
   const [queue, requests, bedUse, unpaid, received] = await Promise.all([
     has("appointment.view") ? appointmentsOn(today) : undefined,

@@ -134,5 +134,7 @@ export async function seedDemo() {
       }
     }
   }
+  const activity = [["Sadia Afrin", "receptionist", "appointment.status", "A-26-00141 is now checked in"], ["Sadia Afrin", "receptionist", "billing.payment", "Received 1200.00 BDT by cash for INV-26-00118"], ["Rubel Ahmed", "lab_technician", "lab.results", "Sent the results of L-26-00061"], ["Tariq Aziz", "admin", "department.update", "Updated the Cardiology department"], ["Dr. Farhana Kabir", "doctor", "consultation.complete", "Finished the visit A-26-00139"]] as const;
+  await m.AuditLogModel.create(activity.map(([actorName, actorRole, action, description], i) => ({ actorName, actorRole, action, description, createdAt: new Date(Date.now() - (i + 1) * 11 * 60_000) })));
   console.log(`Sample data ready for ${today} ${now}`);
 }
