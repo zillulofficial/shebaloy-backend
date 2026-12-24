@@ -39,7 +39,7 @@ beforeAll(async () => {
     await model.createCollection();
     await model.createIndexes();
   }
-  const first = await createStaff({ name: "Admin", phone: "01700000001", designation: "Administrator", shift: "morning", loginRole: "admin" });
+  const first = await createStaff({ name: "Admin", phone: "01700000001", designation: "Administrator", shift: "morning", loginRole: "super_admin" });
   admin = await signIn("01700000001", first.temporaryPassword!);
   const staff = async (phone: string, loginRole: string) => signIn(phone, (await admin.post("/api/v1/staff").send({ name: loginRole, phone, designation: "Officer", loginRole }).expect(201)).body.data.temporaryPassword);
   desk = await staff("01700000002", "receptionist");
@@ -61,6 +61,16 @@ afterAll(disconnectDB);
 
 const book = (agent: Agent, time: string, date = tomorrow) => agent.post("/api/v1/appointments/me").send({ doctorId, date, time });
 
+describe("diagnosis codes", () => {
+  it("finds codes by name or number, for doctors only", async () => {
+    const find = (agent: Agent, search: string) => agent.get("/api/v1/consultations/icd10").query({ search });
+    expect((await find(doctor, "type 2 kidney").expect(200)).body.data).toEqual([]);
+    expect((await find(doctor, "blood pressure").expect(200)).body.data[0].code).toBe("I10");
+    expect((await find(doctor, "e11.9").expect(200)).body.data).toHaveLength(1);
+    await find(desk, "fever").expect(403);
+  });
+});
+
 describe("access", () => {
   it("needs a sign-in, and blocks requests from other sites", async () => {
     await request(app).get("/api/v1/patients").expect(401);
@@ -78,6 +88,19 @@ describe("access", () => {
     const res = await request(app).get("/api/v1/public/directory").expect(200);
     expect(res.body.data.doctors).toHaveLength(2);
     expect(res.body.data.doctors[0]).not.toHaveProperty("phone");
+  });
+  it("lists lab prices, and keeps messages from the contact form for the desk", async () => {
+    expect((await request(app).get("/api/v1/public/lab-tests").expect(200)).body.data[0]).toMatchObject({ code: "CBC", price: 40000 });
+    const send = (body: object) => client().post("/api/v1/public/messages").send(body);
+    await send({ name: "Karim", phone: "123", message: "Hello" }).expect(400);
+    await send({ name: "Karim", phone: "01812345678", message: "Are you open on Friday?" }).expect(201);
+    await request(app).get("/api/v1/messages").expect(401);
+    await doctor.get("/api/v1/messages").expect(403);
+    const open = async () => (await desk.get("/api/v1/messages").query({ done: "false" }).expect(200)).body.data.items;
+    const [message] = await open();
+    expect(message).toMatchObject({ name: "Karim", isDone: false });
+    await desk.patch(`/api/v1/messages/${message._id}`).send({ isDone: true }).expect(200);
+    expect(await open()).toHaveLength(0);
   });
   it("locks an account after repeated wrong passwords", async () => {
     await register("01810000009", "Locked");
@@ -115,6 +138,28 @@ describe("booking", () => {
 describe("a full visit, from request to paid bill", () => {
   let id: string, orderId: string, invoiceId: string;
 
+  it("moves an open appointment to another doctor or time", async () => {
+    const date = addDays(today, 5);
+    const book = async (patientId: string, time: string) => (await desk.post("/api/v1/appointments").send({ patientId, doctorId, date, time }).expect(201)).body.data;
+    const [first, second] = [await book(rafiq.id, "09:00"), await book(salma.id, "09:20")];
+    const move = (agent: Agent, id: string, to: object) => agent.patch(`/api/v1/appointments/${id}/move`).send({ doctorId, date, time: "09:40", ...to });
+    await move(doctor, first._id, {}).expect(403);
+    await move(rafiq.agent, first._id, {}).expect(403);
+    await move(desk, first._id, { time: "09:20" }).expect(409);
+    await move(desk, first._id, { date: addDays(today, 3) }).expect(409);
+    const results = await Promise.all([move(desk, first._id, {}), move(desk, second._id, {})]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const other = await move(desk, first._id, { doctorId: otherDoctorId, time: "10:00" }).expect(200);
+    expect(other.body.data).toMatchObject({ appointmentNo: first.appointmentNo, status: "confirmed", time: "10:00", doctorId: { _id: otherDoctorId } });
+    expect(other.body.data.history.at(-1).note).toContain("Moved from");
+    // The old time is free again
+    const slots = (await desk.get(`/api/v1/schedules/${doctorId}/slots`).query({ date }).expect(200)).body.data.slots;
+    expect(slots.find((s: { time: string }) => s.time === "09:00").available).toBe(true);
+    for (const a of [first, second]) await desk.patch(`/api/v1/appointments/${a._id}/status`).send({ status: "cancelled" }).expect(200);
+    await move(desk, first._id, {}).expect(409);
+    // The other doctor had Rafiq on the list only until the cancellation
+    await otherDoctor.get(`/api/v1/patients/${rafiq.id}/record`).expect(403);
+  });
   it("goes from request to check-in", async () => {
     id = (await book(rafiq.agent, "11:00").expect(201)).body.data._id;
     await desk.patch(`/api/v1/appointments/${id}/status`).send({ status: "confirmed" }).expect(200);
@@ -130,12 +175,13 @@ describe("a full visit, from request to paid bill", () => {
     await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu" }).expect(409);
     await doctor.patch(`/api/v1/appointments/${id}/status`).send({ status: "in_consultation" }).expect(200);
     orderId = (await doctor.post("/api/v1/lab/orders").send({ appointmentId: id, testIds: [testId] }).expect(201)).body.data._id;
-    await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu", notes: "staff only", medicines: [{ name: "Paracetamol" }], complete: true }).expect(200);
+    await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu", codes: [{ code: "j11.1", title: "my own words" }], notes: "staff only", medicines: [{ name: "Paracetamol" }], complete: true }).expect(200);
     await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Changed" }).expect(409);
   });
   it("shows the patient the record, without staff notes or unfinished results", async () => {
     const before = (await rafiq.agent.get("/api/v1/patients/me/record").expect(200)).body.data;
     expect(before.consultations[0].diagnosis).toBe("Flu");
+    expect(before.consultations[0].codes[0]).toMatchObject({ code: "J11.1", title: expect.stringMatching(/^Influenza/) });
     expect(before.consultations[0]).not.toHaveProperty("notes");
     expect(before.prescriptions[0].medicines[0].name).toBe("Paracetamol");
     await salma.agent.get(`/api/v1/prescriptions/${before.prescriptions[0]._id}`).expect(404);
@@ -173,6 +219,25 @@ describe("a full visit, from request to paid bill", () => {
     await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(409);
     await salma.agent.get(`/api/v1/billing/me/${invoiceId}`).expect(404);
   });
+  it("refunds no more than what was paid, and takes it off the money received", async () => {
+    const refund = (agent: Agent, amount: number) => agent.post(`/api/v1/billing/${invoiceId}/refunds`).send({ amount, method: "cash", reason: "Test not done" });
+    await refund(desk, 1000).expect(403);
+    const results = await Promise.all([refund(admin, 60000), refund(admin, 60000)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const received = async () => (await admin.get("/api/v1/reports").query({ from: today, to: today }).expect(200)).body.data;
+    const report = await received();
+    expect(report.totals).toMatchObject({ received: 40000, refunded: 60000 });
+    expect(report.methods).toEqual([{ method: "cash", amount: 40000 }]);
+    await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(409);
+    expect((await refund(admin, 40000).expect(200)).body.data).toMatchObject({ status: "refunded", paid: 100000, refunded: 100000, due: 0 });
+    // With all money given back the bill can be voided, and the visit billed again
+    await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(200);
+    await refund(admin, 1).expect(409);
+    const charges = (await desk.get(`/api/v1/billing/charges/${rafiq.id}`).expect(200)).body.data;
+    const again = (await desk.post("/api/v1/billing").send({ patientId: rafiq.id, sources: charges.map((c: { key: string }) => c.key), discount: 20000 }).expect(201)).body.data;
+    await desk.post(`/api/v1/billing/${again._id}/payments`).send({ amount: 100000, method: "bkash" }).expect(200);
+    expect((await received()).totals.received).toBe(100000);
+  });
   it("allows several bills without visits, and shows the money in the report", async () => {
     for (let i = 0; i < 2; i++) await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice: 5000 }] }).expect(201);
     const report = (await admin.get("/api/v1/reports").query({ from: today, to: today }).expect(200)).body.data;
@@ -195,7 +260,92 @@ describe("rooms", () => {
   });
 });
 
+describe("roles", () => {
+  let manager: Agent;
+  const addStaff = (agent: Agent, phone: string, loginRole: string) => agent.post("/api/v1/staff").send({ name: loginRole, phone, designation: "Officer", loginRole });
+
+  it("keeps administrators from raising anyone above themselves", async () => {
+    manager = await signIn("01700000011", (await addStaff(admin, "01700000011", "admin").expect(201)).body.data.temporaryPassword);
+    await manager.get("/api/v1/roles").expect(403);
+    await manager.get("/api/v1/audit-logs").expect(403);
+    await addStaff(manager, "01700000012", "super_admin").expect(403);
+    const nurse = (await addStaff(manager, "01700000012", "nurse").expect(201)).body.data.staff;
+    await manager.patch(`/api/v1/staff/${nurse._id}`).send({ name: "nurse", phone: "01700000012", designation: "Officer", loginRole: "super_admin" }).expect(403);
+    const owner = (await manager.get("/api/v1/staff").query({ search: "01700000001" }).expect(200)).body.data.items[0];
+    await manager.post(`/api/v1/staff/${owner._id}/login`).expect(403);
+    await manager.delete(`/api/v1/staff/${owner._id}`).expect(403);
+  });
+  it("applies a changed role at once", async () => {
+    const before = (await admin.get("/api/v1/roles").expect(200)).body.data.find((r: { key: string }) => r.key === "receptionist").permissions;
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(403);
+    await admin.put("/api/v1/roles/receptionist").send({ permissions: [...before, "report.view"] }).expect(200);
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(200);
+    await admin.put("/api/v1/roles/receptionist").send({ permissions: before }).expect(200);
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(403);
+  });
+  it("never opens what belongs to a doctor or the super admin", async () => {
+    const put = (key: string, permissions: string[]) => admin.put(`/api/v1/roles/${key}`).send({ permissions });
+    await put("receptionist", ["consultation.write"]).expect(400);
+    await put("admin", ["role.manage"]).expect(400);
+    await put("super_admin", []).expect(400);
+    await put("patient", ["patient.view"]).expect(400);
+  });
+});
+
+describe("settings", () => {
+  const settings = { name: "City Hospital", phone: "02-5501234", address: "", workingHours: [{ day: "sat", start: "08:00", end: "20:00" }], facilities: ["icu"], invoicePrefix: "bill", paperSize: "A5" };
+  it("saves the hospital, and numbers new bills with its prefix", async () => {
+    await desk.put("/api/v1/settings").send(settings).expect(403);
+    await admin.put("/api/v1/settings").send({ ...settings, workingHours: [{ day: "sat", start: "20:00", end: "08:00" }] }).expect(400);
+    await admin.put("/api/v1/settings").send(settings).expect(200);
+    const hospital = (await request(app).get("/api/v1/public/hospital").expect(200)).body.data;
+    expect(hospital).toMatchObject({ name: "City Hospital", phone: "02-5501234", paperSize: "A5" });
+    const bill = await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice: 5000 }] }).expect(201);
+    expect(bill.body.data.invoiceNo).toMatch(/^BILL-/);
+  });
+  it("shows a doctor's photo to visitors until the doctor leaves", async () => {
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 1]);
+    const put = (agent: Agent, path: string, body: Buffer) => agent.put(`/api/v1/doctors/${path}/photo`).set("Content-Type", "application/octet-stream").send(body);
+    await put(desk, otherDoctorId, jpg).expect(403);
+    await put(desk, "me", jpg).expect(403);
+    await put(doctor, otherDoctorId, jpg).expect(403);
+    await put(doctor, "me", Buffer.from("not a picture")).expect(400);
+    const saved = await put(doctor, "me", jpg).expect(200);
+    expect(saved.body.data.photoVersion).toBeGreaterThan(0);
+    expect(saved.body.data).not.toHaveProperty("photo");
+    await request(app).get(`/api/v1/public/doctors/${doctorId}/photo`).expect(200).expect("Content-Type", /jpeg/);
+    await admin.delete(`/api/v1/doctors/${doctorId}/photo`).expect(200);
+    await request(app).get(`/api/v1/public/doctors/${doctorId}/photo`).expect(404);
+  });
+  it("takes pictures only as a logo", async () => {
+    const upload = (body: Buffer) => admin.put("/api/v1/settings/logo").set("Content-Type", "application/octet-stream").send(body);
+    await request(app).get("/api/v1/public/hospital/logo").expect(404);
+    await upload(Buffer.from("%PDF-1.4 test")).expect(400);
+    await upload(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])).expect(200);
+    await request(app).get("/api/v1/public/hospital/logo").expect(200).expect("Content-Type", /png/);
+    await admin.delete("/api/v1/settings/logo").expect(200);
+    await request(app).get("/api/v1/public/hospital/logo").expect(404);
+  });
+});
+
+describe("ready for more hospitals", () => {
+  it("puts the hospital on every record", async () => {
+    for (const model of Object.values(models) as unknown as mongoose.Model<unknown>[]) {
+      if (model.modelName === "Hospital") continue;
+      expect(await model.countDocuments({ hospitalId: null }), model.modelName).toBe(0);
+      expect(model.schema.path("hospitalId"), model.modelName).toBeDefined();
+    }
+  });
+});
+
 describe("audit log", () => {
+  it("records who opened a visit or a prescription", async () => {
+    const visit = (await models.PrescriptionModel.findOne({ patientId: rafiq.id }))!;
+    await doctor.get(`/api/v1/consultations/${visit.appointmentId}`).expect(200);
+    await doctor.get(`/api/v1/prescriptions/${visit.id}`).expect(200);
+    const actions = (await admin.get("/api/v1/audit-logs").query({ module: "record" }).expect(200)).body.data.items.map((l: { action: string }) => l.action);
+    expect(actions.slice(0, 2)).toEqual(["record.prescription", "record.visit"]);
+  });
   it("records who opened a medical history", async () => {
     await doctor.get(`/api/v1/patients/${rafiq.id}/record`).expect(200);
     const logs = (await admin.get("/api/v1/audit-logs").query({ module: "record" }).expect(200)).body.data;

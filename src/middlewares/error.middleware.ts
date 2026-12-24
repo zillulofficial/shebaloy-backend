@@ -28,7 +28,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   }
   if (err instanceof mongoose.Error.ValidationError || err instanceof mongoose.Error.CastError) return void sendError(res, 400, "Invalid data");
   if (err?.code === 11000) {
-    const field = Object.keys(err.keyPattern ?? {})[0] ?? "value";
+    const field = Object.keys(err.keyPattern ?? {}).find((key) => key !== "hospitalId") ?? "value";
     return void sendError(res, 409, `This ${field} is already in use`);
   }
   // Errors from the body parsers: malformed or oversized body

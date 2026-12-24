@@ -12,7 +12,7 @@ export const register: RequestHandler = async (req, res) => {
   await service.startSession(res, user, false);
   req.user = user;
   await audit(req, "auth.register", "Created a patient account", { type: "user", id: user.id });
-  sendSuccess(res, service.publicUser(user), "Welcome to Shebaloy", 201);
+  sendSuccess(res, await service.publicUser(user), "Welcome to Shebaloy", 201);
 };
 
 export const login: RequestHandler = async (req, res) => {
@@ -21,7 +21,7 @@ export const login: RequestHandler = async (req, res) => {
   await service.startSession(res, user, input.remember);
   req.user = user;
   await audit(req, "auth.login", "Signed in", { type: "user", id: user.id });
-  sendSuccess(res, service.publicUser(user), "Signed in");
+  sendSuccess(res, await service.publicUser(user), "Signed in");
 };
 
 export const logout: RequestHandler = async (req, res) => {
@@ -31,11 +31,11 @@ export const logout: RequestHandler = async (req, res) => {
 };
 
 export const me: RequestHandler = async (req, res) => {
-  sendSuccess(res, service.publicUser(currentUser(req)));
+  sendSuccess(res, await service.publicUser(currentUser(req)));
 };
 
 export const changePassword: RequestHandler = async (req, res) => {
   const user = await service.changePassword(currentUser(req).id, req.sessionId!, changePasswordSchema.parse(req.body));
   await audit(req, "auth.password", "Changed their password", { type: "user", id: user.id });
-  sendSuccess(res, service.publicUser(user), "Password changed");
+  sendSuccess(res, await service.publicUser(user), "Password changed");
 };

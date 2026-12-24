@@ -1,11 +1,13 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 import { DAYS } from "../../utils/time.js";
 
 const shiftSchema = new Schema({ day: { type: String, enum: DAYS, required: true }, start: { type: String, required: true }, end: { type: String, required: true } }, { _id: false });
 
 const doctorSchema = new Schema(
   {
-    doctorNo: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    doctorNo: { type: String, required: true },
     userId: { type: Schema.Types.ObjectId, ref: "User" },
     departmentId: { type: Schema.Types.ObjectId, ref: "Department", required: true, index: true },
     name: { type: String, required: true },
@@ -19,6 +21,10 @@ const doctorSchema = new Schema(
     consultationFee: { type: Number, required: true },
     chamber: String,
     bio: String,
+    photo: { type: Buffer, select: false },
+    photoType: String,
+    // Changes with every new photo, so browsers can keep the old one until then
+    photoVersion: Number,
     slotMinutes: { type: Number, default: 20 },
     weeklySchedule: { type: [shiftSchema], default: [] },
     leaveDates: { type: [String], default: [] },
@@ -26,7 +32,8 @@ const doctorSchema = new Schema(
   },
   { timestamps: true },
 );
+doctorSchema.index({ hospitalId: 1, doctorNo: 1 }, { unique: true });
 
 export const DoctorModel = mongoose.model("Doctor", doctorSchema);
 /** Safe to show to anyone. */
-export const PUBLIC_DOCTOR_FIELDS = "name departmentId specialization qualifications bmdcNo experienceYears consultationFee chamber bio slotMinutes weeklySchedule";
+export const PUBLIC_DOCTOR_FIELDS = "name departmentId specialization qualifications bmdcNo experienceYears consultationFee chamber bio photoVersion slotMinutes weeklySchedule";

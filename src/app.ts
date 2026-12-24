@@ -19,12 +19,15 @@ import doctorRoutes from "./modules/doctor/doctor.route.js";
 import documentRoutes from "./modules/document/document.route.js";
 import healthRoutes from "./modules/health/health.route.js";
 import labRoutes from "./modules/lab/lab.route.js";
+import messageRoutes from "./modules/message/message.route.js";
 import patientRoutes from "./modules/patient/patient.route.js";
 import prescriptionRoutes from "./modules/prescription/prescription.route.js";
 import publicRoutes from "./modules/public/public.route.js";
 import reportRoutes from "./modules/report/report.route.js";
+import roleRoutes from "./modules/role/role.route.js";
 import roomRoutes from "./modules/room/room.route.js";
 import scheduleRoutes from "./modules/schedule/schedule.route.js";
+import settingRoutes from "./modules/setting/setting.route.js";
 import staffRoutes from "./modules/staff/staff.route.js";
 
 const app = express();
@@ -63,6 +66,9 @@ app.use("/api/v1/documents", documentRoutes);
 app.use("/api/v1/rooms", roomRoutes);
 app.use("/api/v1/billing", billingRoutes);
 app.use("/api/v1/reports", reportRoutes);
+app.use("/api/v1/roles", roleRoutes);
+app.use("/api/v1/settings", settingRoutes);
+app.use("/api/v1/messages", messageRoutes);
 app.use("/api/v1/audit-logs", auditLogRoutes);
 
 app.use(notFound);

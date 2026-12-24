@@ -1,11 +1,11 @@
 import type { Response } from "express";
 import type { z } from "zod";
-import { ROLE_PERMISSIONS } from "../../config/permissions.js";
 import { AppError } from "../../utils/appError.js";
 import { sessionLifetimeMs, setSessionCookie } from "../../utils/cookies.js";
 import { DUMMY_PASSWORD_HASH, hashPassword, randomToken, sha256, verifyPassword } from "../../utils/crypto.js";
 import { email, phone } from "../../utils/query.js";
 import { createPatient } from "../patient/patient.service.js";
+import { permissionsOf } from "../role/role.service.js";
 import { UserModel, type UserDoc } from "../user/user.model.js";
 import { createUser } from "../user/user.service.js";
 import type { changePasswordSchema, loginSchema, registerSchema } from "./auth.validator.js";
@@ -14,7 +14,7 @@ import { SessionModel } from "./session.model.js";
 const MAX_ATTEMPTS = 8;
 const LOCK_MS = 15 * 60 * 1000;
 
-export const publicUser = (user: UserDoc) => ({
+export const publicUser = async (user: UserDoc) => ({
   id: user.id as string,
   name: user.name,
   phone: user.phone,
@@ -23,7 +23,7 @@ export const publicUser = (user: UserDoc) => ({
   patientId: user.patientId,
   doctorId: user.doctorId,
   mustChangePassword: user.mustChangePassword,
-  permissions: ROLE_PERMISSIONS[user.role],
+  permissions: await permissionsOf(user.role),
 });
 
 export async function startSession(res: Response, user: UserDoc, persistent: boolean) {

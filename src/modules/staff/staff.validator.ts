@@ -1,6 +1,6 @@
 import { z } from "zod";
+import { LOGIN_ROLES } from "../../config/permissions.js";
 import { dateString, email, listQuery, objectId, phone, required } from "../../utils/query.js";
-import { LOGIN_ROLES } from "./staff.model.js";
 
 const blank = z.literal("").transform(() => undefined);
 

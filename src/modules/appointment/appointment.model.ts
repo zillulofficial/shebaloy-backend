@@ -1,11 +1,13 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 
 export const APPOINTMENT_STATUSES = ["requested", "confirmed", "checked_in", "in_consultation", "completed", "cancelled", "no_show"] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
 const appointmentSchema = new Schema(
   {
-    appointmentNo: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    appointmentNo: { type: String, required: true },
     patientId: { type: Schema.Types.ObjectId, ref: "Patient", required: true },
     doctorId: { type: Schema.Types.ObjectId, ref: "Doctor", required: true },
     departmentId: { type: Schema.Types.ObjectId, ref: "Department", required: true },
@@ -21,10 +23,11 @@ const appointmentSchema = new Schema(
     fee: { type: Number, required: true },
     bookedBy: { type: String, enum: ["patient", "desk"], required: true },
     cancelReason: String,
-    history: [{ _id: false, status: String, by: String, at: { type: Date, default: Date.now } }],
+    history: [{ _id: false, status: String, by: String, note: String, at: { type: Date, default: Date.now } }],
   },
   { timestamps: true },
 );
+appointmentSchema.index({ hospitalId: 1, appointmentNo: 1 }, { unique: true });
 appointmentSchema.index({ doctorId: 1, date: 1, time: 1 }, { unique: true, partialFilterExpression: { holdsSlot: true } });
 appointmentSchema.index({ patientId: 1, date: 1, time: 1 }, { unique: true, partialFilterExpression: { holdsSlot: true } });
 appointmentSchema.index({ date: 1, status: 1 });

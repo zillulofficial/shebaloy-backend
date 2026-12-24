@@ -1,11 +1,14 @@
 import type { z } from "zod";
+import type { Permission } from "../../config/permissions.js";
 import { AppError } from "../../utils/appError.js";
 import { nextNumber } from "../../utils/counter.js";
 import { paginate, searchFilter } from "../../utils/query.js";
-import { createUser, updateUser } from "../user/user.service.js";
+import { assertCanAssign } from "../role/role.service.js";
+import { createUser, resetPassword, updateUser } from "../user/user.service.js";
 import { StaffModel } from "./staff.model.js";
 import type { staffListQuery, staffSchema } from "./staff.validator.js";
 
+type Actor = { id: string; permissions: readonly Permission[] };
 type Input = z.infer<typeof staffSchema>;
 
 export function listStaff({ active, search, ...page }: z.infer<typeof staffListQuery>) {
@@ -18,7 +21,9 @@ export async function getStaff(id: string) {
   return staff;
 }
 
-export async function createStaff(input: Input) {
+/** No actor means the command line, which sets up the first super admin. */
+export async function createStaff(input: Input, actor?: Actor) {
+  if (actor) await assertCanAssign(actor.permissions, input.loginRole);
   const staff = await StaffModel.create({ ...input, staffNo: await nextNumber("S") });
   if (!input.loginRole) return { staff };
   try {
@@ -32,11 +37,12 @@ export async function createStaff(input: Input) {
   }
 }
 
-export async function updateStaff(id: string, input: Input, actorId: string) {
+export async function updateStaff(id: string, input: Input, actor: Actor) {
   const staff = await getStaff(id);
+  await assertCanAssign(actor.permissions, staff.loginRole, input.loginRole);
   let access: { phone: string; temporaryPassword?: string } | undefined;
   if (staff.userId) {
-    const isSelf = String(staff.userId) === actorId;
+    const isSelf = String(staff.userId) === actor.id;
     if (isSelf && input.loginRole !== staff.loginRole) throw new AppError(400, "You cannot change your own access");
     const roleChanged = input.loginRole && input.loginRole !== staff.loginRole;
     await updateUser(staff.userId, { name: input.name, phone: input.phone, email: input.email ?? "", ...(roleChanged && { role: input.loginRole }), ...(!isSelf && { isActive: staff.isActive && Boolean(input.loginRole) }) });
@@ -50,9 +56,18 @@ export async function updateStaff(id: string, input: Input, actorId: string) {
   return { staff, ...access };
 }
 
-export async function setActive(id: string, isActive: boolean, actorId: string) {
+/** A new temporary password. */
+export async function giveLogin(id: string, actor: Actor) {
   const staff = await getStaff(id);
-  if (String(staff.userId) === actorId) throw new AppError(400, "You cannot remove yourself");
+  if (!staff.userId || !staff.loginRole) throw new AppError(400, "Give this person a login role first");
+  await assertCanAssign(actor.permissions, staff.loginRole);
+  return { staff, temporaryPassword: await resetPassword(staff.userId) };
+}
+
+export async function setActive(id: string, isActive: boolean, actor: Actor) {
+  const staff = await getStaff(id);
+  await assertCanAssign(actor.permissions, staff.loginRole);
+  if (String(staff.userId) === actor.id) throw new AppError(400, "You cannot remove yourself");
   staff.isActive = isActive;
   await staff.save();
   if (staff.userId) await updateUser(staff.userId, { isActive: isActive && Boolean(staff.loginRole) });
