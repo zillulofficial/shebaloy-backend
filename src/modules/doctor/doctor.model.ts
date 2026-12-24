@@ -21,6 +21,10 @@ const doctorSchema = new Schema(
     consultationFee: { type: Number, required: true },
     chamber: String,
     bio: String,
+    photo: { type: Buffer, select: false },
+    photoType: String,
+    // Changes with every new photo, so browsers can keep the old one until then
+    photoVersion: Number,
     slotMinutes: { type: Number, default: 20 },
     weeklySchedule: { type: [shiftSchema], default: [] },
     leaveDates: { type: [String], default: [] },
@@ -32,4 +36,4 @@ doctorSchema.index({ hospitalId: 1, doctorNo: 1 }, { unique: true });
 
 export const DoctorModel = mongoose.model("Doctor", doctorSchema);
 /** Safe to show to anyone. */
-export const PUBLIC_DOCTOR_FIELDS = "name departmentId specialization qualifications bmdcNo experienceYears consultationFee chamber bio slotMinutes weeklySchedule";
+export const PUBLIC_DOCTOR_FIELDS = "name departmentId specialization qualifications bmdcNo experienceYears consultationFee chamber bio photoVersion slotMinutes weeklySchedule";

@@ -125,6 +125,28 @@ describe("booking", () => {
 describe("a full visit, from request to paid bill", () => {
   let id: string, orderId: string, invoiceId: string;
 
+  it("moves an open appointment to another doctor or time", async () => {
+    const date = addDays(today, 5);
+    const book = async (patientId: string, time: string) => (await desk.post("/api/v1/appointments").send({ patientId, doctorId, date, time }).expect(201)).body.data;
+    const [first, second] = [await book(rafiq.id, "09:00"), await book(salma.id, "09:20")];
+    const move = (agent: Agent, id: string, to: object) => agent.patch(`/api/v1/appointments/${id}/move`).send({ doctorId, date, time: "09:40", ...to });
+    await move(doctor, first._id, {}).expect(403);
+    await move(rafiq.agent, first._id, {}).expect(403);
+    await move(desk, first._id, { time: "09:20" }).expect(409);
+    await move(desk, first._id, { date: addDays(today, 3) }).expect(409);
+    const results = await Promise.all([move(desk, first._id, {}), move(desk, second._id, {})]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const other = await move(desk, first._id, { doctorId: otherDoctorId, time: "10:00" }).expect(200);
+    expect(other.body.data).toMatchObject({ appointmentNo: first.appointmentNo, status: "confirmed", time: "10:00", doctorId: { _id: otherDoctorId } });
+    expect(other.body.data.history.at(-1).note).toContain("Moved from");
+    // The old time is free again
+    const slots = (await desk.get(`/api/v1/schedules/${doctorId}/slots`).query({ date }).expect(200)).body.data.slots;
+    expect(slots.find((s: { time: string }) => s.time === "09:00").available).toBe(true);
+    for (const a of [first, second]) await desk.patch(`/api/v1/appointments/${a._id}/status`).send({ status: "cancelled" }).expect(200);
+    await move(desk, first._id, {}).expect(409);
+    // The other doctor had Rafiq on the list only until the cancellation
+    await otherDoctor.get(`/api/v1/patients/${rafiq.id}/record`).expect(403);
+  });
   it("goes from request to check-in", async () => {
     id = (await book(rafiq.agent, "11:00").expect(201)).body.data._id;
     await desk.patch(`/api/v1/appointments/${id}/status`).send({ status: "confirmed" }).expect(200);
@@ -183,6 +205,25 @@ describe("a full visit, from request to paid bill", () => {
     expect(paid.body.data).toMatchObject({ status: "paid", due: 0, paid: 100000 });
     await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(409);
     await salma.agent.get(`/api/v1/billing/me/${invoiceId}`).expect(404);
+  });
+  it("refunds no more than what was paid, and takes it off the money received", async () => {
+    const refund = (agent: Agent, amount: number) => agent.post(`/api/v1/billing/${invoiceId}/refunds`).send({ amount, method: "cash", reason: "Test not done" });
+    await refund(desk, 1000).expect(403);
+    const results = await Promise.all([refund(admin, 60000), refund(admin, 60000)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const received = async () => (await admin.get("/api/v1/reports").query({ from: today, to: today }).expect(200)).body.data;
+    const report = await received();
+    expect(report.totals).toMatchObject({ received: 40000, refunded: 60000 });
+    expect(report.methods).toEqual([{ method: "cash", amount: 40000 }]);
+    await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(409);
+    expect((await refund(admin, 40000).expect(200)).body.data).toMatchObject({ status: "refunded", paid: 100000, refunded: 100000, due: 0 });
+    // With all money given back the bill can be voided, and the visit billed again
+    await admin.post(`/api/v1/billing/${invoiceId}/void`).send({ reason: "Mistake" }).expect(200);
+    await refund(admin, 1).expect(409);
+    const charges = (await desk.get(`/api/v1/billing/charges/${rafiq.id}`).expect(200)).body.data;
+    const again = (await desk.post("/api/v1/billing").send({ patientId: rafiq.id, sources: charges.map((c: { key: string }) => c.key), discount: 20000 }).expect(201)).body.data;
+    await desk.post(`/api/v1/billing/${again._id}/payments`).send({ amount: 100000, method: "bkash" }).expect(200);
+    expect((await received()).totals.received).toBe(100000);
   });
   it("allows several bills without visits, and shows the money in the report", async () => {
     for (let i = 0; i < 2; i++) await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice: 5000 }] }).expect(201);
@@ -248,6 +289,20 @@ describe("settings", () => {
     expect(hospital).toMatchObject({ name: "City Hospital", phone: "02-5501234", paperSize: "A5" });
     const bill = await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice: 5000 }] }).expect(201);
     expect(bill.body.data.invoiceNo).toMatch(/^BILL-/);
+  });
+  it("shows a doctor's photo to visitors until the doctor leaves", async () => {
+    const jpg = Buffer.from([0xff, 0xd8, 0xff, 1]);
+    const put = (agent: Agent, path: string, body: Buffer) => agent.put(`/api/v1/doctors/${path}/photo`).set("Content-Type", "application/octet-stream").send(body);
+    await put(desk, otherDoctorId, jpg).expect(403);
+    await put(desk, "me", jpg).expect(403);
+    await put(doctor, otherDoctorId, jpg).expect(403);
+    await put(doctor, "me", Buffer.from("not a picture")).expect(400);
+    const saved = await put(doctor, "me", jpg).expect(200);
+    expect(saved.body.data.photoVersion).toBeGreaterThan(0);
+    expect(saved.body.data).not.toHaveProperty("photo");
+    await request(app).get(`/api/v1/public/doctors/${doctorId}/photo`).expect(200).expect("Content-Type", /jpeg/);
+    await admin.delete(`/api/v1/doctors/${doctorId}/photo`).expect(200);
+    await request(app).get(`/api/v1/public/doctors/${doctorId}/photo`).expect(404);
   });
   it("takes pictures only as a logo", async () => {
     const upload = (body: Buffer) => admin.put("/api/v1/settings/logo").set("Content-Type", "application/octet-stream").send(body);

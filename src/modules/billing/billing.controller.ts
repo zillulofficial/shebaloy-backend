@@ -4,7 +4,7 @@ import { sendSuccess } from "../../utils/apiResponse.js";
 import { idParam } from "../../utils/query.js";
 import { audit } from "../audit-log/auditLog.service.js";
 import * as service from "./billing.service.js";
-import { invoiceListQuery, invoiceSchema, paymentSchema, voidSchema } from "./billing.validator.js";
+import { invoiceListQuery, invoiceSchema, paymentSchema, refundSchema, voidSchema } from "./billing.validator.js";
 
 export const list: RequestHandler = async (req, res) => {
   sendSuccess(res, await service.listInvoices(invoiceListQuery.parse(req.query)));
@@ -29,6 +29,13 @@ export const pay: RequestHandler = async (req, res) => {
   const invoice = await service.collectPayment(idParam(req.params), input, currentUser(req).name);
   await audit(req, "billing.payment", `Received ${(input.amount / 100).toFixed(2)} BDT by ${input.method} for ${invoice.invoiceNo}`, { type: "invoice", id: invoice.id });
   sendSuccess(res, invoice, "Payment received");
+};
+
+export const refund: RequestHandler = async (req, res) => {
+  const input = refundSchema.parse(req.body);
+  const invoice = await service.refundPayment(idParam(req.params), input, currentUser(req).name);
+  await audit(req, "billing.refund", `Refunded ${(input.amount / 100).toFixed(2)} BDT by ${input.method} for ${invoice.invoiceNo}`, { type: "invoice", id: invoice.id });
+  sendSuccess(res, invoice, "Refund recorded");
 };
 
 export const cancel: RequestHandler = async (req, res) => {

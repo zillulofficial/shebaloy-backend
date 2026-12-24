@@ -8,6 +8,7 @@ import { DepartmentModel } from "../department/department.model.js";
 import { DoctorModel } from "../doctor/doctor.model.js";
 import { LabOrderModel } from "../lab/lab.model.js";
 import { PatientModel } from "../patient/patient.model.js";
+import { treatedBy } from "../patient/patient.service.js";
 import { buildReport, receivedBy } from "../report/report.service.js";
 import { AdmissionModel, RoomModel } from "../room/room.model.js";
 import type { UserDoc } from "../user/user.model.js";
@@ -33,7 +34,7 @@ export async function getDashboard(user: UserDoc, permissions: readonly Permissi
   const has = (p: Permission) => permissions.includes(p);
   if (user.role === "doctor") {
     const own = { doctorId: user.doctorId };
-    const [queue, patients, upcoming, pendingLab] = await Promise.all([appointmentsOn(today, own), AppointmentModel.distinct("patientId", own), AppointmentModel.countDocuments({ ...own, date: { $gt: today }, holdsSlot: true }), LabOrderModel.countDocuments({ ...own, status: { $in: ["requested", "sample_collected"] } })]);
+    const [queue, patients, upcoming, pendingLab] = await Promise.all([appointmentsOn(today, own), AppointmentModel.distinct("patientId", treatedBy(user)), AppointmentModel.countDocuments({ ...own, date: { $gt: today }, holdsSlot: true }), LabOrderModel.countDocuments({ ...own, status: { $in: ["requested", "sample_collected"] } })]);
     return { kind: "doctor", queue, patients: patients.length, upcoming, pendingLab };
   }
   if (has("lab.process") && !has("appointment.view")) {

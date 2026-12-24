@@ -23,7 +23,7 @@ const appointmentSchema = new Schema(
     fee: { type: Number, required: true },
     bookedBy: { type: String, enum: ["patient", "desk"], required: true },
     cancelReason: String,
-    history: [{ _id: false, status: String, by: String, at: { type: Date, default: Date.now } }],
+    history: [{ _id: false, status: String, by: String, note: String, at: { type: Date, default: Date.now } }],
   },
   { timestamps: true },
 );

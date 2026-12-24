@@ -40,10 +40,13 @@ export async function openLogin(patientId: Id) {
   return { phone: user.phone, temporaryPassword };
 }
 
+/** The appointments that put a patient on a doctor's list. A cancelled one opens nothing. */
+export const treatedBy = (user: UserDoc) => ({ doctorId: user.doctorId, status: { $ne: "cancelled" as const } });
+
 /** Doctors only see patients who have, or had, an appointment with them. */
 async function scope(user: UserDoc) {
   if (user.role !== "doctor") return {};
-  return { _id: { $in: await AppointmentModel.distinct("patientId", { doctorId: user.doctorId }) } };
+  return { _id: { $in: await AppointmentModel.distinct("patientId", treatedBy(user)) } };
 }
 
 export async function listPatients(user: UserDoc, { archived, search, ...page }: z.infer<typeof patientListQuery>) {
@@ -58,7 +61,7 @@ export async function getPatient(id: Id) {
 
 /** Throws unless this staff member may open this patient. */
 export async function assertPatientAccess(user: UserDoc, patientId: Id) {
-  if (user.role === "doctor" && !(await AppointmentModel.exists({ doctorId: user.doctorId, patientId }))) throw new AppError(403, "This patient is not on your list");
+  if (user.role === "doctor" && !(await AppointmentModel.exists({ ...treatedBy(user), patientId }))) throw new AppError(403, "This patient is not on your list");
 }
 
 export async function updatePatient(id: Id, input: z.infer<typeof patientUpdateSchema> | z.infer<typeof profileSchema>) {

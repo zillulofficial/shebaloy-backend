@@ -1,9 +1,11 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { sendSuccess } from "../../utils/apiResponse.js";
 import { AppError } from "../../utils/appError.js";
+import { idParam } from "../../utils/query.js";
 import { getHospital, getLogo } from "../setting/setting.service.js";
 import { DepartmentModel } from "../department/department.model.js";
 import { DoctorModel, PUBLIC_DOCTOR_FIELDS } from "../doctor/doctor.model.js";
+import { getPhoto } from "../doctor/doctor.service.js";
 
 const router = Router();
 
@@ -21,11 +23,12 @@ router.get("/hospital", async (_req, res) => {
   sendSuccess(res, await getHospital());
 });
 
-router.get("/hospital/logo", async (_req, res) => {
-  const logo = await getLogo();
-  if (!logo) throw new AppError(404, "No logo");
-  // The address carries the logo version, so it can be kept for long
-  res.set({ "Content-Type": logo.type, "Cache-Control": "public, max-age=31536000, immutable" }).send(logo.data);
-});
+/** The address carries the version of the picture, so browsers can keep it for long. */
+function sendPicture(res: Response, picture: { data: Buffer; type: string } | null) {
+  if (!picture) throw new AppError(404, "No picture");
+  res.set({ "Content-Type": picture.type, "Cache-Control": "public, max-age=31536000, immutable" }).send(picture.data);
+}
+router.get("/hospital/logo", async (_req, res) => sendPicture(res, await getLogo()));
+router.get("/doctors/:id/photo", async (req, res) => sendPicture(res, await getPhoto(idParam(req.params))));
 
 export default router;

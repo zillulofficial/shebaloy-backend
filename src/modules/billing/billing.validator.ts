@@ -9,5 +9,6 @@ export const invoiceSchema = z.object({
   discount: paisa.default(0),
 });
 export const paymentSchema = z.object({ amount: paisa.min(1, "Enter an amount"), method: z.enum(PAYMENT_METHODS), reference: text(60).optional() });
+export const refundSchema = z.object({ amount: paisa.min(1, "Enter an amount"), method: z.enum(PAYMENT_METHODS), reason: required(200) });
 export const voidSchema = z.object({ reason: required(200) });
 export const invoiceListQuery = listQuery.extend({ status: z.enum(INVOICE_STATUSES).optional(), patientId: objectId.optional() });
