@@ -7,6 +7,9 @@ const departmentSchema = new Schema(
     name: { type: String, required: true },
     code: { type: String, required: true },
     description: String,
+    // For the public page, one per line
+    services: String,
+    commonTests: String,
     // Key of an icon the frontend knows
     icon: { type: String, default: "stethoscope" },
     isActive: { type: Boolean, default: true },

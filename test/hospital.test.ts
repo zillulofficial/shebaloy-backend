@@ -89,6 +89,19 @@ describe("access", () => {
     expect(res.body.data.doctors).toHaveLength(2);
     expect(res.body.data.doctors[0]).not.toHaveProperty("phone");
   });
+  it("lists lab prices, and keeps messages from the contact form for the desk", async () => {
+    expect((await request(app).get("/api/v1/public/lab-tests").expect(200)).body.data[0]).toMatchObject({ code: "CBC", price: 40000 });
+    const send = (body: object) => client().post("/api/v1/public/messages").send(body);
+    await send({ name: "Karim", phone: "123", message: "Hello" }).expect(400);
+    await send({ name: "Karim", phone: "01812345678", message: "Are you open on Friday?" }).expect(201);
+    await request(app).get("/api/v1/messages").expect(401);
+    await doctor.get("/api/v1/messages").expect(403);
+    const open = async () => (await desk.get("/api/v1/messages").query({ done: "false" }).expect(200)).body.data.items;
+    const [message] = await open();
+    expect(message).toMatchObject({ name: "Karim", isDone: false });
+    await desk.patch(`/api/v1/messages/${message._id}`).send({ isDone: true }).expect(200);
+    expect(await open()).toHaveLength(0);
+  });
   it("locks an account after repeated wrong passwords", async () => {
     await register("01810000009", "Locked");
     const agent = client();

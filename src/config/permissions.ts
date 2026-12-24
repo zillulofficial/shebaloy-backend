@@ -16,6 +16,7 @@ export const PERMISSIONS = [
   "document.upload",
   "room.view", "room.allocate", "room.manage",
   "billing.view", "billing.create", "billing.collect", "billing.refund", "billing.void",
+  "message.manage",
   "report.view", "audit.view",
   "settings.manage", "role.manage",
 ] as const;
@@ -29,7 +30,7 @@ export const DEFAULT_PERMISSIONS: Record<Role, readonly Permission[]> = {
   super_admin: without("consultation.write", "lab.order", "lab.process"),
   admin: without("consultation.write", "lab.order", "lab.process", "audit.view", "settings.manage", "role.manage"),
   doctor: ["patient.view", "record.view", "doctor.view", "appointment.view", "consultation.write", "lab.order", "document.upload"],
-  receptionist: ["patient.view", "patient.create", "patient.update", "doctor.view", "schedule.manage", "appointment.view", "appointment.book", "appointment.manage", "room.view", "room.allocate", "billing.view", "billing.create", "billing.collect"],
+  receptionist: ["patient.view", "patient.create", "patient.update", "doctor.view", "schedule.manage", "appointment.view", "appointment.book", "appointment.manage", "room.view", "room.allocate", "billing.view", "billing.create", "billing.collect", "message.manage"],
   nurse: ["patient.view", "record.view", "doctor.view", "appointment.view", "document.upload", "room.view", "room.allocate"],
   accountant: ["patient.view", "billing.view", "billing.create", "billing.collect", "report.view"],
   lab_technician: ["lab.process"],

@@ -15,14 +15,14 @@ const random = () => ((seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294
 const pick = <T>(list: readonly T[]) => list[Math.floor(random() * list.length)]!;
 
 const DEPARTMENTS = [
-  ["Cardiology", "CARD", "heart-pulse", "Heart and blood vessel care, from check-ups to long-term follow-up."],
-  ["Medicine", "MED", "stethoscope", "Fever, diabetes, blood pressure and everyday illness in adults."],
-  ["Paediatrics", "PED", "baby", "Care for newborns, children and teenagers."],
-  ["Gynaecology", "GYN", "flower", "Pregnancy, childbirth and women's health."],
-  ["Orthopaedics", "ORTH", "bone", "Bones, joints, sports injuries and fractures."],
-  ["Neurology", "NEUR", "brain", "Headache, stroke, epilepsy and nerve problems."],
-  ["Eye", "EYE", "eye", "Vision tests, cataract and eye infections."],
-  ["Dental", "DENT", "smile", "Teeth and gums, for all ages."],
+  ["Cardiology", "CARD", "heart-pulse", "Heart and blood vessel care, from check-ups to long-term follow-up.", "Heart check-ups\nBlood pressure care\nChest pain clinic\nCare after a heart attack", "ECG\nLipid profile\nX-ray chest"],
+  ["Medicine", "MED", "stethoscope", "Fever, diabetes, blood pressure and everyday illness in adults.", "Fever and infections\nDiabetes care\nBlood pressure care\nYearly health check", "Complete blood count\nRandom blood sugar\nUrine routine"],
+  ["Paediatrics", "PED", "baby", "Care for newborns, children and teenagers.", "Newborn check-ups\nGrowth and feeding advice\nFever and cough in children", "Complete blood count\nUrine routine"],
+  ["Gynaecology", "GYN", "flower", "Pregnancy, childbirth and women's health.", "Pregnancy check-ups\nBirth planning\nWomen's health", "Ultrasound, whole abdomen\nComplete blood count\nThyroid (TSH)"],
+  ["Orthopaedics", "ORTH", "bone", "Bones, joints, sports injuries and fractures.", "Fracture care\nJoint and back pain\nSports injuries", "X-ray chest\nSerum creatinine"],
+  ["Neurology", "NEUR", "brain", "Headache, stroke, epilepsy and nerve problems.", "Headache clinic\nStroke follow-up\nEpilepsy care", "Random blood sugar\nLipid profile"],
+  ["Eye", "EYE", "eye", "Vision tests, cataract and eye infections.", "Vision tests\nCataract check\nEye infections", "Random blood sugar"],
+  ["Dental", "DENT", "smile", "Teeth and gums, for all ages.", "Fillings\nCleaning\nTooth removal\nGum care", "Complete blood count"],
 ] as const;
 const DOCTORS = [
   ["Dr. Farhana Kabir", "Cardiology", "Interventional cardiologist", "MBBS, FCPS (Medicine), MD (Cardiology)", 14, 1200],
@@ -55,7 +55,7 @@ export async function seedDemo() {
   // Shown on the public pages, bills and prescriptions of the demo
   await m.HospitalModel.create({ _id: DEFAULT_HOSPITAL_ID, name: "Shebaloy", tagline: "A house of care", phone: "02-00000000", emergencyPhone: "02-00000001", email: "hello@example.com", address: "Sample Road, Dhaka", visitingHours: "4 pm to 7 pm, two visitors at a time", workingHours: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"].map((day) => ({ day, start: day === "fri" ? "15:00" : "08:00", end: "21:00" })), facilities: ["emergency", "icu", "laboratory", "pharmacy", "imaging", "ambulance", "rooms"], about: "This is sample text. The hospital writes its own story in Settings.", invoiceNote: "Please keep this bill. Refunds need the original." });
 
-  const departments = await m.DepartmentModel.create(DEPARTMENTS.map(([name, code, icon, description]) => ({ name, code, icon, description })));
+  const departments = await m.DepartmentModel.create(DEPARTMENTS.map(([name, code, icon, description, services, commonTests]) => ({ name, code, icon, description, services, commonTests })));
   const staffRows = [["Nabila Haque", "Hospital owner", "super_admin"], ["Sadia Afrin", "Front desk officer", "receptionist"], ["Rubel Ahmed", "Lab technician", "lab_technician"], ["Morium Begum", "Senior nurse", "nurse"], ["Jashim Uddin", "Ward assistant", undefined], ["Kohinoor Akter", "Nurse", undefined], ["Tariq Aziz", "Hospital manager", "admin"], ["Shaila Noor", "Accountant", "accountant"]] as const;
   for (const [i, [name, designation, loginRole]] of staffRows.entries()) {
     const phone = `0170000000${i + 1}`;
@@ -136,5 +136,6 @@ export async function seedDemo() {
   }
   const activity = [["Sadia Afrin", "receptionist", "appointment.status", "A-26-00141 is now checked in"], ["Sadia Afrin", "receptionist", "billing.payment", "Received 1200.00 BDT by cash for INV-26-00118"], ["Rubel Ahmed", "lab_technician", "lab.results", "Sent the results of L-26-00061"], ["Tariq Aziz", "admin", "department.update", "Updated the Cardiology department"], ["Dr. Farhana Kabir", "doctor", "consultation.complete", "Finished the visit A-26-00139"]] as const;
   await m.AuditLogModel.create(activity.map(([actorName, actorRole, action, description], i) => ({ actorName, actorRole, action, description, createdAt: new Date(Date.now() - (i + 1) * 11 * 60_000) })));
+  await m.MessageModel.create({ name: "Karim Mia", phone: "01812345678", message: "Are you open on Friday morning?" });
   console.log(`Sample data ready for ${today} ${now}`);
 }

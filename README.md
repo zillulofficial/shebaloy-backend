@@ -44,3 +44,5 @@ src/
 - Patients use `/me` routes only. Doctors only reach patients who have had an appointment with them.
 - Medical records are archived, never deleted. Every change, and every time staff open a medical history, a visit or a prescription, goes to the audit log.
 - Every write needs the header `x-shebaloy-client: web`.
+- A payment is never edited. Money goes back as a refund with a reason, and a bill that was refunded in full can be voided.
+- `/public` needs no sign-in: hospital details, active doctors, lab prices, and the contact form, which is rate limited.
