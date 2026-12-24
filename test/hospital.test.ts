@@ -39,7 +39,7 @@ beforeAll(async () => {
     await model.createCollection();
     await model.createIndexes();
   }
-  const first = await createStaff({ name: "Admin", phone: "01700000001", designation: "Administrator", shift: "morning", loginRole: "admin" });
+  const first = await createStaff({ name: "Admin", phone: "01700000001", designation: "Administrator", shift: "morning", loginRole: "super_admin" });
   admin = await signIn("01700000001", first.temporaryPassword!);
   const staff = async (phone: string, loginRole: string) => signIn(phone, (await admin.post("/api/v1/staff").send({ name: loginRole, phone, designation: "Officer", loginRole }).expect(201)).body.data.temporaryPassword);
   desk = await staff("01700000002", "receptionist");
@@ -60,6 +60,16 @@ beforeAll(async () => {
 afterAll(disconnectDB);
 
 const book = (agent: Agent, time: string, date = tomorrow) => agent.post("/api/v1/appointments/me").send({ doctorId, date, time });
+
+describe("diagnosis codes", () => {
+  it("finds codes by name or number, for doctors only", async () => {
+    const find = (agent: Agent, search: string) => agent.get("/api/v1/consultations/icd10").query({ search });
+    expect((await find(doctor, "type 2 kidney").expect(200)).body.data).toEqual([]);
+    expect((await find(doctor, "blood pressure").expect(200)).body.data[0].code).toBe("I10");
+    expect((await find(doctor, "e11.9").expect(200)).body.data).toHaveLength(1);
+    await find(desk, "fever").expect(403);
+  });
+});
 
 describe("access", () => {
   it("needs a sign-in, and blocks requests from other sites", async () => {
@@ -130,12 +140,13 @@ describe("a full visit, from request to paid bill", () => {
     await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu" }).expect(409);
     await doctor.patch(`/api/v1/appointments/${id}/status`).send({ status: "in_consultation" }).expect(200);
     orderId = (await doctor.post("/api/v1/lab/orders").send({ appointmentId: id, testIds: [testId] }).expect(201)).body.data._id;
-    await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu", notes: "staff only", medicines: [{ name: "Paracetamol" }], complete: true }).expect(200);
+    await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Flu", codes: [{ code: "j11.1", title: "my own words" }], notes: "staff only", medicines: [{ name: "Paracetamol" }], complete: true }).expect(200);
     await doctor.put(`/api/v1/consultations/${id}`).send({ diagnosis: "Changed" }).expect(409);
   });
   it("shows the patient the record, without staff notes or unfinished results", async () => {
     const before = (await rafiq.agent.get("/api/v1/patients/me/record").expect(200)).body.data;
     expect(before.consultations[0].diagnosis).toBe("Flu");
+    expect(before.consultations[0].codes[0]).toMatchObject({ code: "J11.1", title: expect.stringMatching(/^Influenza/) });
     expect(before.consultations[0]).not.toHaveProperty("notes");
     expect(before.prescriptions[0].medicines[0].name).toBe("Paracetamol");
     await salma.agent.get(`/api/v1/prescriptions/${before.prescriptions[0]._id}`).expect(404);
@@ -195,7 +206,78 @@ describe("rooms", () => {
   });
 });
 
+describe("roles", () => {
+  let manager: Agent;
+  const addStaff = (agent: Agent, phone: string, loginRole: string) => agent.post("/api/v1/staff").send({ name: loginRole, phone, designation: "Officer", loginRole });
+
+  it("keeps administrators from raising anyone above themselves", async () => {
+    manager = await signIn("01700000011", (await addStaff(admin, "01700000011", "admin").expect(201)).body.data.temporaryPassword);
+    await manager.get("/api/v1/roles").expect(403);
+    await manager.get("/api/v1/audit-logs").expect(403);
+    await addStaff(manager, "01700000012", "super_admin").expect(403);
+    const nurse = (await addStaff(manager, "01700000012", "nurse").expect(201)).body.data.staff;
+    await manager.patch(`/api/v1/staff/${nurse._id}`).send({ name: "nurse", phone: "01700000012", designation: "Officer", loginRole: "super_admin" }).expect(403);
+    const owner = (await manager.get("/api/v1/staff").query({ search: "01700000001" }).expect(200)).body.data.items[0];
+    await manager.post(`/api/v1/staff/${owner._id}/login`).expect(403);
+    await manager.delete(`/api/v1/staff/${owner._id}`).expect(403);
+  });
+  it("applies a changed role at once", async () => {
+    const before = (await admin.get("/api/v1/roles").expect(200)).body.data.find((r: { key: string }) => r.key === "receptionist").permissions;
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(403);
+    await admin.put("/api/v1/roles/receptionist").send({ permissions: [...before, "report.view"] }).expect(200);
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(200);
+    await admin.put("/api/v1/roles/receptionist").send({ permissions: before }).expect(200);
+    await desk.get("/api/v1/reports").query({ from: today, to: today }).expect(403);
+  });
+  it("never opens what belongs to a doctor or the super admin", async () => {
+    const put = (key: string, permissions: string[]) => admin.put(`/api/v1/roles/${key}`).send({ permissions });
+    await put("receptionist", ["consultation.write"]).expect(400);
+    await put("admin", ["role.manage"]).expect(400);
+    await put("super_admin", []).expect(400);
+    await put("patient", ["patient.view"]).expect(400);
+  });
+});
+
+describe("settings", () => {
+  const settings = { name: "City Hospital", phone: "02-5501234", address: "", workingHours: [{ day: "sat", start: "08:00", end: "20:00" }], facilities: ["icu"], invoicePrefix: "bill", paperSize: "A5" };
+  it("saves the hospital, and numbers new bills with its prefix", async () => {
+    await desk.put("/api/v1/settings").send(settings).expect(403);
+    await admin.put("/api/v1/settings").send({ ...settings, workingHours: [{ day: "sat", start: "20:00", end: "08:00" }] }).expect(400);
+    await admin.put("/api/v1/settings").send(settings).expect(200);
+    const hospital = (await request(app).get("/api/v1/public/hospital").expect(200)).body.data;
+    expect(hospital).toMatchObject({ name: "City Hospital", phone: "02-5501234", paperSize: "A5" });
+    const bill = await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice: 5000 }] }).expect(201);
+    expect(bill.body.data.invoiceNo).toMatch(/^BILL-/);
+  });
+  it("takes pictures only as a logo", async () => {
+    const upload = (body: Buffer) => admin.put("/api/v1/settings/logo").set("Content-Type", "application/octet-stream").send(body);
+    await request(app).get("/api/v1/public/hospital/logo").expect(404);
+    await upload(Buffer.from("%PDF-1.4 test")).expect(400);
+    await upload(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1])).expect(200);
+    await request(app).get("/api/v1/public/hospital/logo").expect(200).expect("Content-Type", /png/);
+    await admin.delete("/api/v1/settings/logo").expect(200);
+    await request(app).get("/api/v1/public/hospital/logo").expect(404);
+  });
+});
+
+describe("ready for more hospitals", () => {
+  it("puts the hospital on every record", async () => {
+    for (const model of Object.values(models) as unknown as mongoose.Model<unknown>[]) {
+      if (model.modelName === "Hospital") continue;
+      expect(await model.countDocuments({ hospitalId: null }), model.modelName).toBe(0);
+      expect(model.schema.path("hospitalId"), model.modelName).toBeDefined();
+    }
+  });
+});
+
 describe("audit log", () => {
+  it("records who opened a visit or a prescription", async () => {
+    const visit = (await models.PrescriptionModel.findOne({ patientId: rafiq.id }))!;
+    await doctor.get(`/api/v1/consultations/${visit.appointmentId}`).expect(200);
+    await doctor.get(`/api/v1/prescriptions/${visit.id}`).expect(200);
+    const actions = (await admin.get("/api/v1/audit-logs").query({ module: "record" }).expect(200)).body.data.items.map((l: { action: string }) => l.action);
+    expect(actions.slice(0, 2)).toEqual(["record.prescription", "record.visit"]);
+  });
   it("records who opened a medical history", async () => {
     await doctor.get(`/api/v1/patients/${rafiq.id}/record`).expect(200);
     const logs = (await admin.get("/api/v1/audit-logs").query({ module: "record" }).expect(200)).body.data;

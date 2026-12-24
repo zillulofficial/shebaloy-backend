@@ -1,8 +1,10 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 
 const labTestSchema = new Schema(
   {
-    code: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    code: { type: String, required: true },
     name: { type: String, required: true },
     category: { type: String, required: true },
     price: { type: Number, required: true },
@@ -12,13 +14,15 @@ const labTestSchema = new Schema(
   },
   { timestamps: true },
 );
+labTestSchema.index({ hospitalId: 1, code: 1 }, { unique: true });
 export const LabTestModel = mongoose.model("LabTest", labTestSchema);
 
 export const LAB_STATUSES = ["requested", "sample_collected", "completed", "cancelled"] as const;
 
 const labOrderSchema = new Schema(
   {
-    orderNo: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    orderNo: { type: String, required: true },
     appointmentId: { type: Schema.Types.ObjectId, ref: "Appointment", required: true, index: true },
     patientId: { type: Schema.Types.ObjectId, ref: "Patient", required: true, index: true },
     doctorId: { type: Schema.Types.ObjectId, ref: "Doctor", required: true },
@@ -33,5 +37,6 @@ const labOrderSchema = new Schema(
   },
   { timestamps: true },
 );
+labOrderSchema.index({ hospitalId: 1, orderNo: 1 }, { unique: true });
 labOrderSchema.index({ status: 1, createdAt: -1 });
 export const LabOrderModel = mongoose.model("LabOrder", labOrderSchema);

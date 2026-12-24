@@ -1,12 +1,13 @@
 import { hashPassword } from "../utils/crypto.js";
 import { nextCount, nextNumber } from "../utils/counter.js";
 import { addDays, dayOf, localDate, localTime, startOfDay, toMinutes, toTime, type Day } from "../utils/time.js";
+import { DEFAULT_HOSPITAL_ID } from "../config/hospital.js";
 import * as m from "../modules/models.js";
 import type { Role } from "../config/permissions.js";
 
 /** Sample accounts for the in-memory demo database only. Invented people, invented numbers. */
 export const DEMO_PASSWORD = "Shebaloy123";
-export const DEMO_LOGINS = { admin: "01700000001", receptionist: "01700000002", lab_technician: "01700000003", doctor: "01710000001", patient: "01810000001" };
+export const DEMO_LOGINS = { super_admin: "01700000001", admin: "01700000007", nurse: "01700000004", accountant: "01700000008", receptionist: "01700000002", lab_technician: "01700000003", doctor: "01710000001", patient: "01810000001" };
 
 // Repeatable "random" numbers, so the demo looks the same each time
 let seed = 42;
@@ -40,10 +41,10 @@ const TESTS = [
   ["ECG", "ECG", "Heart", 350, "", "", "Normal sinus rhythm"], ["XRAY-C", "X-ray chest", "Imaging", 500, "", "", "Clear lung fields"], ["USG", "Ultrasound, whole abdomen", "Imaging", 1500, "", "", "No abnormality seen"],
 ] as const;
 const VISITS = [
-  { symptoms: "Chest discomfort when climbing stairs", diagnosis: "Stable angina, blood pressure high", medicines: [["Bisoprolol 2.5 mg", "1 tablet", "Once a day", "30 days", "After breakfast"], ["Aspirin 75 mg", "1 tablet", "Once a day", "30 days", "After lunch"]], advice: "Less salt. Walk 30 minutes a day." },
-  { symptoms: "Fever and cough for three days", diagnosis: "Viral upper respiratory infection", medicines: [["Paracetamol 500 mg", "1 tablet", "Three times a day", "5 days", "After food"], ["Fexofenadine 120 mg", "1 tablet", "Once a day", "7 days", "At night"]], advice: "Rest and plenty of water." },
-  { symptoms: "Tired and thirsty for some weeks", diagnosis: "Type 2 diabetes", medicines: [["Metformin 500 mg", "1 tablet", "Twice a day", "30 days", "With food"]], advice: "Check blood sugar twice a week. Avoid sweet drinks." },
-  { symptoms: "Pain in the lower back", diagnosis: "Muscle strain", medicines: [["Naproxen 250 mg", "1 tablet", "Twice a day", "5 days", "After food"], ["Omeprazole 20 mg", "1 capsule", "Once a day", "5 days", "Before breakfast"]], advice: "No heavy lifting for two weeks." },
+  { codes: [{ code: "I20.9", title: "Angina pectoris, unspecified" }, { code: "I10", title: "High blood pressure (essential hypertension)" }], symptoms: "Chest discomfort when climbing stairs", diagnosis: "Stable angina, blood pressure high", medicines: [["Bisoprolol 2.5 mg", "1 tablet", "Once a day", "30 days", "After breakfast"], ["Aspirin 75 mg", "1 tablet", "Once a day", "30 days", "After lunch"]], advice: "Less salt. Walk 30 minutes a day." },
+  { codes: [{ code: "J06.9", title: "Acute upper respiratory infection, unspecified" }], symptoms: "Fever and cough for three days", diagnosis: "Viral upper respiratory infection", medicines: [["Paracetamol 500 mg", "1 tablet", "Three times a day", "5 days", "After food"], ["Fexofenadine 120 mg", "1 tablet", "Once a day", "7 days", "At night"]], advice: "Rest and plenty of water." },
+  { codes: [{ code: "E11.9", title: "Type 2 diabetes mellitus without complications" }], symptoms: "Tired and thirsty for some weeks", diagnosis: "Type 2 diabetes", medicines: [["Metformin 500 mg", "1 tablet", "Twice a day", "30 days", "With food"]], advice: "Check blood sugar twice a week. Avoid sweet drinks." },
+  { codes: [{ code: "M62.6", title: "Muscle strain" }], symptoms: "Pain in the lower back", diagnosis: "Muscle strain", medicines: [["Naproxen 250 mg", "1 tablet", "Twice a day", "5 days", "After food"], ["Omeprazole 20 mg", "1 capsule", "Once a day", "5 days", "Before breakfast"]], advice: "No heavy lifting for two weeks." },
 ];
 
 export async function seedDemo() {
@@ -51,11 +52,14 @@ export async function seedDemo() {
   const addUser = (name: string, phone: string, role: Role, link: object) => m.UserModel.create({ name, phone, role, passwordHash, ...link });
   const today = localDate();
 
+  // Shown on the public pages, bills and prescriptions of the demo
+  await m.HospitalModel.create({ _id: DEFAULT_HOSPITAL_ID, name: "Shebaloy", tagline: "A house of care", phone: "02-00000000", emergencyPhone: "02-00000001", email: "hello@example.com", address: "Sample Road, Dhaka", visitingHours: "4 pm to 7 pm, two visitors at a time", workingHours: ["sat", "sun", "mon", "tue", "wed", "thu", "fri"].map((day) => ({ day, start: day === "fri" ? "15:00" : "08:00", end: "21:00" })), facilities: ["emergency", "icu", "laboratory", "pharmacy", "imaging", "ambulance", "rooms"], about: "This is sample text. The hospital writes its own story in Settings.", invoiceNote: "Please keep this bill. Refunds need the original." });
+
   const departments = await m.DepartmentModel.create(DEPARTMENTS.map(([name, code, icon, description]) => ({ name, code, icon, description })));
-  const staffRows = [["Nabila Haque", "Administrator", "admin"], ["Sadia Afrin", "Front desk officer", "receptionist"], ["Rubel Ahmed", "Lab technician", "lab_technician"], ["Morium Begum", "Senior nurse", undefined], ["Jashim Uddin", "Ward assistant", undefined], ["Kohinoor Akter", "Nurse", undefined]] as const;
+  const staffRows = [["Nabila Haque", "Hospital owner", "super_admin"], ["Sadia Afrin", "Front desk officer", "receptionist"], ["Rubel Ahmed", "Lab technician", "lab_technician"], ["Morium Begum", "Senior nurse", "nurse"], ["Jashim Uddin", "Ward assistant", undefined], ["Kohinoor Akter", "Nurse", undefined], ["Tariq Aziz", "Hospital manager", "admin"], ["Shaila Noor", "Accountant", "accountant"]] as const;
   for (const [i, [name, designation, loginRole]] of staffRows.entries()) {
     const phone = `0170000000${i + 1}`;
-    const staff = await m.StaffModel.create({ staffNo: await nextNumber("S"), name, phone, designation, loginRole, shift: i % 3 === 2 ? "evening" : "morning", joinedOn: "2025-02-01", departmentId: i > 2 ? departments[1]!._id : undefined });
+    const staff = await m.StaffModel.create({ staffNo: await nextNumber("S"), name, phone, designation, loginRole, shift: i % 3 === 2 ? "evening" : "morning", joinedOn: "2025-02-01", departmentId: i > 2 && i < 6 ? departments[1]!._id : undefined });
     if (loginRole) await m.StaffModel.updateOne({ _id: staff._id }, { userId: (await addUser(name, phone, loginRole, { staffId: staff._id }))._id });
   }
 
@@ -109,7 +113,7 @@ export async function seedDemo() {
 
         const link = { appointmentId: appointment._id, patientId: patient._id, doctorId: doctor._id };
         const stamp = { createdAt: at, updatedAt: at };
-        await m.ConsultationModel.create([{ ...link, date, symptoms: visit.symptoms, diagnosis: visit.diagnosis, vitals: { bloodPressure: pick(["120/80", "135/85", "142/90"]), pulse: pick(["72", "78", "84"]), temperature: "98.4", weight: pick(["58", "64", "71"]), oxygen: "98" }, ...stamp }], { timestamps: false });
+        await m.ConsultationModel.create([{ ...link, date, symptoms: visit.symptoms, diagnosis: visit.diagnosis, codes: visit.codes, vitals: { bloodPressure: pick(["120/80", "135/85", "142/90"]), pulse: pick(["72", "78", "84"]), temperature: "98.4", weight: pick(["58", "64", "71"]), oxygen: "98" }, ...stamp }], { timestamps: false });
         await m.PrescriptionModel.create([{ ...link, prescriptionNo: await nextNumber("RX"), diagnosis: visit.diagnosis, advice: visit.advice, followUpDate: addDays(date, 14), medicines: visit.medicines.map(([name, dose, frequency, duration, instructions]) => ({ name, dose, frequency, duration, instructions })), ...stamp }], { timestamps: false });
 
         const items = [{ description: `Consultation, ${doctor.name} (${date})`, quantity: 1, unitPrice: doctor.consultationFee, amount: doctor.consultationFee }];

@@ -1,10 +1,12 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 
 export const BLOOD_GROUPS = ["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"] as const;
 
 const patientSchema = new Schema(
   {
-    patientNo: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    patientNo: { type: String, required: true },
     userId: { type: Schema.Types.ObjectId, ref: "User" },
     name: { type: String, required: true },
     phone: { type: String, required: true, index: true },
@@ -22,6 +24,7 @@ const patientSchema = new Schema(
   },
   { timestamps: true },
 );
+patientSchema.index({ hospitalId: 1, patientNo: 1 }, { unique: true });
 patientSchema.index({ isArchived: 1, createdAt: -1 });
 
 export const PatientModel = mongoose.model("Patient", patientSchema);

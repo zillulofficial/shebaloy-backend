@@ -1,11 +1,13 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 import { DAYS } from "../../utils/time.js";
 
 const shiftSchema = new Schema({ day: { type: String, enum: DAYS, required: true }, start: { type: String, required: true }, end: { type: String, required: true } }, { _id: false });
 
 const doctorSchema = new Schema(
   {
-    doctorNo: { type: String, required: true, unique: true },
+    hospitalId: hospitalField,
+    doctorNo: { type: String, required: true },
     userId: { type: Schema.Types.ObjectId, ref: "User" },
     departmentId: { type: Schema.Types.ObjectId, ref: "Department", required: true, index: true },
     name: { type: String, required: true },
@@ -26,6 +28,7 @@ const doctorSchema = new Schema(
   },
   { timestamps: true },
 );
+doctorSchema.index({ hospitalId: 1, doctorNo: 1 }, { unique: true });
 
 export const DoctorModel = mongoose.model("Doctor", doctorSchema);
 /** Safe to show to anyone. */

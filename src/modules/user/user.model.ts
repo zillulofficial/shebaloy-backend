@@ -1,9 +1,11 @@
 import mongoose, { Schema, type HydratedDocument, type InferSchemaType } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 import { ROLES } from "../../config/permissions.js";
 
 /** Login details only. The profile lives in Patient, Doctor or Staff. */
 const userSchema = new Schema(
   {
+    hospitalId: hospitalField,
     name: { type: String, required: true },
     phone: { type: String, required: true, unique: true },
     email: { type: String },

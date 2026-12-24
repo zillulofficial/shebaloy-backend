@@ -6,7 +6,7 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "dev:demo": "tsx src/scripts/demo.ts",
+    "dev:demo": "tsx watch src/scripts/demo.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p test/tsconfig.json && vitest run",

@@ -27,7 +27,7 @@ npm run admin:create -- "Full Name" 017XXXXXXXX
 ```
 src/
   app.ts, server.ts
-  config/        env, db, permissions (which role may do what)
+  config/        env, db, permissions (every permission, and the standard access of each role), hospital (the hospital ID)
   middlewares/   auth, csrf, error, rateLimit
   utils/         apiResponse, appError, query (validation, paging), time, counter, crypto
   modules/<name> model, validator, service, controller, route
@@ -38,7 +38,9 @@ src/
 
 - Money is stored in paisa, as whole numbers. Prices always come from the database, never from the request.
 - Dates and times are Bangladesh time (`utils/time.ts`): dates as `YYYY-MM-DD`, times as `HH:mm`.
-- Routes ask for a permission (`authorize("billing.create")`), never for a role. The list is in `config/permissions.ts`.
+- Routes ask for a permission (`authorize("billing.create")`), never for a role. The list is in `config/permissions.ts`. The super admin changes what a role may do on the Roles page, and it is stored in the `roles` collection.
+- Every record has a `hospitalId`. One installation serves one hospital today, so queries do not filter on it yet.
+- Diagnoses can carry ICD-10 codes. `modules/consultation/icd10.ts` is a short list of common ones, and doctors may enter any other valid code.
 - Patients use `/me` routes only. Doctors only reach patients who have had an appointment with them.
-- Medical records are archived, never deleted. Every change, and every time staff open a medical history, goes to the audit log.
+- Medical records are archived, never deleted. Every change, and every time staff open a medical history, a visit or a prescription, goes to the audit log.
 - Every write needs the header `x-shebaloy-client: web`.

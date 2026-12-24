@@ -1,6 +1,5 @@
 import type { Types } from "mongoose";
 import type { z } from "zod";
-import { can } from "../../config/permissions.js";
 import { AppError } from "../../utils/appError.js";
 import { nextNumber } from "../../utils/counter.js";
 import { paginate, searchFilter } from "../../utils/query.js";
@@ -81,7 +80,7 @@ export async function setArchived(id: Id, isArchived: boolean) {
 
 /** The medical history. Patients don't get staff-only notes or unfinished lab work. */
 export async function getRecord(viewer: UserDoc, patientId: Id) {
-  const isStaff = can(viewer.role, "record.view");
+  const isStaff = viewer.role !== "patient";
   const [consultations, prescriptions, labOrders, documents] = await Promise.all([
     ConsultationModel.find({ patientId }).select(isStaff ? "" : "-notes").sort({ createdAt: -1 }).populate("doctorId", "name specialization").lean(),
     PrescriptionModel.find({ patientId }).sort({ createdAt: -1 }).populate("doctorId", "name specialization qualifications bmdcNo").lean(),

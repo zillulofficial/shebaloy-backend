@@ -11,5 +11,7 @@ export { LabOrderModel, LabTestModel } from "./lab/lab.model.js";
 export { PatientModel } from "./patient/patient.model.js";
 export { PrescriptionModel } from "./prescription/prescription.model.js";
 export { AdmissionModel, RoomModel } from "./room/room.model.js";
+export { RoleModel } from "./role/role.model.js";
+export { HospitalModel } from "./setting/hospital.model.js";
 export { StaffModel } from "./staff/staff.model.js";
 export { UserModel } from "./user/user.model.js";

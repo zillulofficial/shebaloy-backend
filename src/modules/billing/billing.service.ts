@@ -8,6 +8,7 @@ import { LabOrderModel } from "../lab/lab.model.js";
 import { PatientModel } from "../patient/patient.model.js";
 import { AdmissionModel } from "../room/room.model.js";
 import { stayDays } from "../room/room.service.js";
+import { getHospital } from "../setting/setting.service.js";
 import type { invoiceListQuery, invoiceSchema, paymentSchema } from "./billing.validator.js";
 import { InvoiceModel } from "./invoice.model.js";
 
@@ -43,8 +44,9 @@ export async function createInvoice({ patientId, sources, extras, discount }: z.
   const subtotal = items.reduce((sum, item) => sum + item.amount, 0);
   if (discount > subtotal) throw new AppError(400, "The discount is more than the bill");
   const total = subtotal - discount;
+  const { invoicePrefix } = await getHospital();
   try {
-    return await InvoiceModel.create({ invoiceNo: await nextNumber("INV"), patientId, items, sourceKeys: charges.length ? charges.map((c) => c.key) : undefined, subtotal, discount, total, due: total, status: total === 0 ? "paid" : "unpaid", createdByName });
+    return await InvoiceModel.create({ invoiceNo: await nextNumber(invoicePrefix), patientId, items, sourceKeys: charges.length ? charges.map((c) => c.key) : undefined, subtotal, discount, total, due: total, status: total === 0 ? "paid" : "unpaid", createdByName });
   } catch (err) {
     if ((err as { code?: number }).code === 11000) throw new AppError(409, "One of these charges was just billed. Refresh and try again.");
     throw err;
