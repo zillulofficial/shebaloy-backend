@@ -13,7 +13,7 @@ export async function getConsultation(user: UserDoc, appointmentId: string) {
   const [consultation, prescription, labOrders] = await Promise.all([
     ConsultationModel.findOne({ appointmentId }).lean(),
     PrescriptionModel.findOne({ appointmentId }).lean(),
-    LabOrderModel.find({ appointmentId }).sort({ createdAt: -1 }).lean(),
+    LabOrderModel.find({ appointmentId }).sort({ createdAt: -1 }).populate("doctorId", "name").lean(),
   ]);
   return { appointment, consultation, prescription, labOrders };
 }

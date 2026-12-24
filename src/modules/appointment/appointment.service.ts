@@ -59,7 +59,8 @@ export async function listAppointments(user: UserDoc, { search, from, to, status
     ...((from || to) && { date: { ...(from && { $gte: from }), ...(to && { $lte: to }) } }),
     ...(search && { $or: [{ patientId: { $in: people } }, searchFilter(search, ["appointmentNo"])] }),
   };
-  return paginate(AppointmentModel, filter, { ...page, sort: { date: -1, time: 1 }, populate: appointmentPeople });
+  // From a chosen day onwards the nearest visit comes first, otherwise the newest
+  return paginate(AppointmentModel, filter, { ...page, sort: { date: from ? 1 : -1, time: 1 }, populate: appointmentPeople });
 }
 
 export async function listMine(patientId: Id) {

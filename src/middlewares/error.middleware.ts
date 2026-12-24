@@ -4,6 +4,17 @@ import { z, ZodError } from "zod";
 import { sendError } from "../utils/apiResponse.js";
 import { AppError } from "../utils/appError.js";
 
+// Plain words for people filling in forms. A message written in a schema still wins.
+z.config({
+  customError: (issue) => {
+    if (issue.input === undefined || issue.input === "") return "Please fill this in";
+    if (issue.code === "too_small") return issue.origin === "string" ? `Use at least ${issue.minimum} characters` : "This is too small";
+    if (issue.code === "too_big") return issue.origin === "string" ? `Use at most ${issue.maximum} characters` : "This is too large";
+    if (issue.code === "invalid_format" && issue.format === "email") return "Enter a valid email address";
+    return "Please check this";
+  },
+});
+
 export const notFound: RequestHandler = (_req, res) => {
   sendError(res, 404, "Route not found");
 };
