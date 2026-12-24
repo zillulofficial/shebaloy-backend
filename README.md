@@ -1,0 +1,44 @@
+# Shebaloy backend
+
+REST API for Shebaloy, a hospital management system. Express 5, TypeScript, MongoDB (Mongoose), Zod.
+
+## Run
+
+```bash
+npm install
+npm run dev:demo   # in-memory database with sample data, nothing is kept
+npm run dev        # your own database, needs .env (copy .env.example)
+npm test
+```
+
+The demo prints its sample logins when it starts. They live in `src/scripts/demoData.ts` and only exist in the demo database.
+
+First time on a real database:
+
+```bash
+npm run db:indexes
+npm run admin:create -- "Full Name" 017XXXXXXXX
+```
+
+`db:indexes` is not optional: the indexes are what stop double booking, double billing and two patients in one bed.
+
+## Layout
+
+```
+src/
+  app.ts, server.ts
+  config/        env, db, permissions (which role may do what)
+  middlewares/   auth, csrf, error, rateLimit
+  utils/         apiResponse, appError, query (validation, paging), time, counter, crypto
+  modules/<name> model, validator, service, controller, route
+  scripts/       demo data, first admin, indexes
+```
+
+## Rules
+
+- Money is stored in paisa, as whole numbers. Prices always come from the database, never from the request.
+- Dates and times are Bangladesh time (`utils/time.ts`): dates as `YYYY-MM-DD`, times as `HH:mm`.
+- Routes ask for a permission (`authorize("billing.create")`), never for a role. The list is in `config/permissions.ts`.
+- Patients use `/me` routes only. Doctors only reach patients who have had an appointment with them.
+- Medical records are archived, never deleted. Every change, and every time staff open a medical history, goes to the audit log.
+- Every write needs the header `x-shebaloy-client: web`.
