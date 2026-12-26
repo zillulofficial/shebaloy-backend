@@ -6,12 +6,17 @@ import { SessionModel } from "../auth/session.model.js";
 import { UserModel } from "./user.model.js";
 
 type Id = Types.ObjectId | string;
-type NewUser = { name: string; phone: string; email?: string; role: Role; password?: string; patientId?: Id; doctorId?: Id; staffId?: Id };
+type NewUser = { name: string; phone: string; email?: string; username?: string; role: Role; password?: string; patientId?: Id; doctorId?: Id; staffId?: Id };
+
+export async function assertUsernameFree(username: string) {
+  if (await UserModel.exists({ username })) throw new AppError(409, "This username is taken. Try another one.", { username: ["This username is taken"] });
+}
 
 /** Without a password it makes a temporary one, returned once, that must be changed at first sign-in. */
 export async function createUser({ password, ...data }: NewUser) {
   if (await UserModel.exists({ phone: data.phone })) throw new AppError(409, "This mobile number already has an account");
   if (data.email && (await UserModel.exists({ email: data.email }))) throw new AppError(409, "This email already has an account");
+  if (data.username) await assertUsernameFree(data.username);
   const secret = password ?? temporaryPassword();
   const user = await UserModel.create({ ...data, passwordHash: await hashPassword(secret), mustChangePassword: !password });
   return { user, temporaryPassword: password ? undefined : secret };

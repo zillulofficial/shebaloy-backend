@@ -84,6 +84,11 @@ export async function seedDemo() {
     patients.push(patient!);
   }
 
+  // People waiting for approval
+  for (const [name, phone, email, gender] of [["Imran Hossain", "01910000001", "imran@example.com", "male"], ["Farzana Yasmin", "01910000002", undefined, "female"]] as const) {
+    await m.AccountRequestModel.create({ name, phone, email, gender, dateOfBirth: "1994-03-12", channel: email ? "email" : "sms" });
+  }
+
   const tests = await m.LabTestModel.create(TESTS.map(([code, name, category, price, unit, referenceRange]) => ({ code, name, category, price: price * 100, unit, referenceRange })));
   const rooms = await m.RoomModel.create(([["101", "ward", "1st", 6, 800], ["102", "ward", "1st", 6, 800], ["201", "cabin", "2nd", 1, 3500], ["202", "cabin", "2nd", 1, 3500], ["203", "cabin", "2nd", 2, 2500], ["301", "icu", "3rd", 4, 12000]] as const).map(([roomNo, type, floor, beds, rate]) => ({ roomNo, type, floor, beds, dailyRate: rate * 100 })));
   for (const [i, [room, bed]] of ([[0, 1], [0, 3], [1, 2], [2, 1], [5, 1]] as const).entries()) {

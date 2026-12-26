@@ -1,11 +1,19 @@
 import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app from "../src/app.js";
 import { connectDB, disconnectDB } from "../src/config/db.js";
 import * as models from "../src/modules/models.js";
 import { createStaff } from "../src/modules/staff/staff.service.js";
 import { addDays, DAYS, localDate } from "../src/utils/time.js";
+
+// Codes are caught here in place of being sent
+const sent = vi.hoisted(() => [] as { channel: string; to: string; text: string }[]);
+vi.mock("../src/utils/notify.js", async (original) => ({
+  ...(await original<object>()),
+  notify: async (channel: string, to: string, { text }: { text: string }) => void sent.push({ channel, to, text }),
+}));
+const codeFor = (to: string) => /code[^\d]*(\d{6})/.exec(sent.filter((s) => s.to === to).at(-1)!.text)![1]!;
 
 const PASSWORD = "Testing123";
 type Agent = ReturnType<typeof request.agent>;
@@ -21,9 +29,17 @@ async function signIn(phone: string, temporary: string) {
   return agent;
 }
 const client = () => request.agent(app).set("x-shebaloy-client", "web");
+const ask = (phone: string, name: string, more: object = {}) => client().post("/api/v1/auth/register").send({ name, phone, gender: "male", dateOfBirth: "1990-05-01", channel: "sms", ...more });
+async function requestId(phone: string) {
+  return (await admin.get("/api/v1/account-requests").query({ search: phone }).expect(200)).body.data.items[0]._id as string;
+}
+/** The whole way in: ask, approval, code, username and password. */
 async function register(phone: string, name: string) {
   const agent = client();
-  await agent.post("/api/v1/auth/register").send({ name, phone, password: PASSWORD, gender: "male", dateOfBirth: "1990-05-01" }).expect(201);
+  await ask(phone, name).expect(201);
+  await admin.post(`/api/v1/account-requests/${await requestId(phone)}/approve`).expect(200);
+  const { ticket } = (await agent.post("/api/v1/auth/code/verify").send({ purpose: "setup", identifier: phone, code: codeFor(phone) }).expect(200)).body.data;
+  await agent.post("/api/v1/auth/setup").send({ ticket, username: name, password: PASSWORD }).expect(201);
   const me = await agent.get("/api/v1/patients/me").expect(200);
   return { agent, id: me.body.data._id as string };
 }
@@ -54,7 +70,7 @@ beforeAll(async () => {
   otherDoctor = await signIn("01710000002", two.temporaryPassword);
   for (const id of [doctorId, otherDoctorId]) await desk.put(`/api/v1/schedules/${id}`).send({ slotMinutes: 20, leaveDates: [addDays(today, 3)], weeklySchedule: DAYS.map((day) => ({ day, start: "09:00", end: "12:00" })) }).expect(200);
   testId = (await admin.post("/api/v1/lab/tests").send({ code: "CBC", name: "Blood count", category: "Blood", price: 40000 }).expect(201)).body.data._id;
-  rafiq = await register("+880 1810-000001", "Rafiq");
+  rafiq = await register("01810000001", "Rafiq");
   salma = await register("01810000002", "Salma");
 });
 afterAll(disconnectDB);
@@ -113,6 +129,66 @@ describe("access", () => {
     const temp = await signIn("01700000009", added.temporaryPassword);
     await admin.delete(`/api/v1/staff/${added.staff._id}`).expect(200);
     await temp.get("/api/v1/auth/me").expect(401);
+  });
+});
+
+describe("accounts", () => {
+  const verify = (purpose: string, identifier: string, code: string) => client().post("/api/v1/auth/code/verify").send({ purpose, identifier, code });
+  const wrongFor = (code: string) => (code === "000000" ? "111111" : "000000");
+
+  it("makes no account before an administrator approves", async () => {
+    await ask("+880 1810-000020", "Waiting").expect(201);
+    await ask("01810000020", "Waiting").expect(409);
+    await ask("01810000001", "Taken").expect(409);
+    await ask("01810000021", "No email", { channel: "email" }).expect(400);
+    const before = sent.length;
+    await client().post("/api/v1/auth/code").send({ purpose: "setup", identifier: "01810000020", channel: "sms" }).expect(200);
+    expect(sent).toHaveLength(before);
+    await desk.get("/api/v1/account-requests").expect(403);
+  });
+  it("lets one administrator decide once, and a rejected person can ask again", async () => {
+    const id = await requestId("01810000020");
+    const results = await Promise.all([admin.post(`/api/v1/account-requests/${id}/reject`).send({ reason: "Test" }), admin.post(`/api/v1/account-requests/${id}/approve`)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    await ask("01810000022", "Again").expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000022")}/reject`).send({}).expect(200);
+    await ask("01810000022", "Again").expect(201);
+  });
+  it("sends the code where the person asked, and stops guessing after five tries", async () => {
+    await ask("01810000023", "Mail", { channel: "email", email: "mail@example.com" }).expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000023")}/approve`).expect(200);
+    const code = codeFor("mail@example.com");
+    for (let i = 0; i < 5; i++) await verify("setup", "mail@example.com", wrongFor(code)).expect(400);
+    await verify("setup", "mail@example.com", code).expect(400);
+  });
+  it("signs in by username, and keeps usernames unique", async () => {
+    await client().post("/api/v1/auth/login").send({ identifier: "RAFIQ", password: PASSWORD }).expect(200);
+    await ask("01810000024", "Twin").expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000024")}/approve`).expect(200);
+    const { ticket } = (await verify("setup", "01810000024", codeFor("01810000024")).expect(200)).body.data;
+    const setup = (username: string) => client().post("/api/v1/auth/setup").send({ ticket, username, password: PASSWORD });
+    await setup("rafiq").expect(409);
+    await setup("twin.two").expect(201);
+    await setup("twin.three").expect(400);
+  });
+  it("resets a forgotten password with a code, once, and signs other devices out", async () => {
+    const { agent } = await register("01810000025", "Forgetful");
+    const send = (identifier: string) => client().post("/api/v1/auth/code").send({ purpose: "reset", identifier, channel: "sms" }).expect(200);
+    const unknown = await send("nobody.here");
+    const known = await send("forgetful");
+    expect(known.body).toEqual(unknown.body);
+    const before = sent.length;
+    await send("forgetful");
+    expect(sent).toHaveLength(before);
+    const code = codeFor("01810000025");
+    await verify("setup", "01810000025", code).expect(400);
+    const { ticket } = (await verify("reset", "forgetful", code).expect(200)).body.data;
+    await verify("reset", "forgetful", code).expect(400);
+    await client().post("/api/v1/auth/reset").send({ ticket, password: "Another456" }).expect(200);
+    await client().post("/api/v1/auth/reset").send({ ticket, password: "Another789" }).expect(400);
+    await agent.get("/api/v1/auth/me").expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: PASSWORD }).expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: "Another456" }).expect(200);
   });
 });
 

@@ -8,6 +8,7 @@ import { env, isProd } from "./config/env.js";
 import { requireClientHeader } from "./middlewares/csrf.middleware.js";
 import { errorHandler, notFound } from "./middlewares/error.middleware.js";
 import { apiRateLimiter } from "./middlewares/rateLimit.middleware.js";
+import accountRequestRoutes from "./modules/account-request/accountRequest.route.js";
 import appointmentRoutes from "./modules/appointment/appointment.route.js";
 import auditLogRoutes from "./modules/audit-log/auditLog.route.js";
 import authRoutes from "./modules/auth/auth.route.js";
@@ -52,6 +53,7 @@ app.use("/api/v1", requireClientHeader);
 
 app.use("/api/v1/public", publicRoutes);
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/account-requests", accountRequestRoutes);
 app.use("/api/v1/dashboard", dashboardRoutes);
 app.use("/api/v1/patients", patientRoutes);
 app.use("/api/v1/doctors", doctorRoutes);

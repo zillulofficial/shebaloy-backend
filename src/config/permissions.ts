@@ -17,6 +17,7 @@ export const PERMISSIONS = [
   "room.view", "room.allocate", "room.manage",
   "billing.view", "billing.create", "billing.collect", "billing.refund", "billing.void",
   "message.manage",
+  "account.approve",
   "report.view", "audit.view",
   "settings.manage", "role.manage",
 ] as const;

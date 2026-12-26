@@ -1,6 +1,8 @@
 /** Every model, for creating indexes and for tests. */
+export { AccountRequestModel } from "./account-request/accountRequest.model.js";
 export { AppointmentModel } from "./appointment/appointment.model.js";
 export { AuditLogModel } from "./audit-log/auditLog.model.js";
+export { OtpModel } from "./auth/otp.model.js";
 export { SessionModel } from "./auth/session.model.js";
 export { InvoiceModel } from "./billing/invoice.model.js";
 export { ConsultationModel } from "./consultation/consultation.model.js";
