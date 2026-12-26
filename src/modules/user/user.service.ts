@@ -1,9 +1,13 @@
 import type { Types } from "mongoose";
-import type { Role } from "../../config/permissions.js";
+import type { z } from "zod";
+import type { Permission, Role } from "../../config/permissions.js";
 import { AppError } from "../../utils/appError.js";
 import { hashPassword, temporaryPassword } from "../../utils/crypto.js";
+import { paginate, searchFilter } from "../../utils/query.js";
 import { SessionModel } from "../auth/session.model.js";
-import { UserModel } from "./user.model.js";
+import { assertCanAssign } from "../role/role.service.js";
+import { UserModel, type UserDoc } from "./user.model.js";
+import type { accountExportQuery, accountListQuery } from "./user.validator.js";
 
 type Id = Types.ObjectId | string;
 type NewUser = { name: string; phone: string; email?: string; username?: string; role: Role; password?: string; patientId?: Id; doctorId?: Id; staffId?: Id };
@@ -37,4 +41,28 @@ export async function resetPassword(id: Id) {
   if (!user) throw new AppError(404, "Account not found");
   await SessionModel.deleteMany({ userId: user._id });
   return secret;
+}
+
+const ACCOUNT_FIELDS = "name username phone email role isActive mustChangePassword lastLoginAt createdAt";
+/** More than any one hospital needs, and still a file a browser can make. */
+const EXPORT_LIMIT = 5000;
+const accountFilter = ({ role, active, search }: z.infer<typeof accountExportQuery>) => ({ ...(role && { role }), ...(active && { isActive: active === "true" }), ...searchFilter(search, ["name", "username", "phone", "email"]) });
+
+export function listAccounts({ page, limit, ...filters }: z.infer<typeof accountListQuery>) {
+  return paginate(UserModel, accountFilter(filters), { page, limit, sort: { name: 1, _id: 1 }, select: ACCOUNT_FIELDS });
+}
+
+export function exportAccounts(filters: z.infer<typeof accountExportQuery>) {
+  return UserModel.find(accountFilter(filters)).select(ACCOUNT_FIELDS).sort({ role: 1, name: 1 }).limit(EXPORT_LIMIT).lean();
+}
+
+/** For someone who can't get in any more. Administrators are left to the super admin. */
+export async function giveNewPassword(id: Id, actor: UserDoc, permissions: readonly Permission[]) {
+  const user = await UserModel.findById(id);
+  if (!user) throw new AppError(404, "Account not found");
+  if (user.id === actor.id) throw new AppError(400, "Change your own password on your profile page");
+  if (!user.isActive) throw new AppError(409, "This account is closed. Restore the person first.");
+  if ((user.role === "admin" || user.role === "super_admin") && actor.role !== "super_admin") throw new AppError(403, "Only a super admin can do this for an administrator");
+  await assertCanAssign(permissions, user.role);
+  return { user, temporaryPassword: await resetPassword(user._id) };
 }

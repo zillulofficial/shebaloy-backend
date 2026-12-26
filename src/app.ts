@@ -30,6 +30,7 @@ import roomRoutes from "./modules/room/room.route.js";
 import scheduleRoutes from "./modules/schedule/schedule.route.js";
 import settingRoutes from "./modules/setting/setting.route.js";
 import staffRoutes from "./modules/staff/staff.route.js";
+import accountRoutes from "./modules/user/user.route.js";
 
 const app = express();
 
@@ -53,6 +54,7 @@ app.use("/api/v1", requireClientHeader);
 
 app.use("/api/v1/public", publicRoutes);
 app.use("/api/v1/auth", authRoutes);
+app.use("/api/v1/accounts", accountRoutes);
 app.use("/api/v1/account-requests", accountRequestRoutes);
 app.use("/api/v1/dashboard", dashboardRoutes);
 app.use("/api/v1/patients", patientRoutes);

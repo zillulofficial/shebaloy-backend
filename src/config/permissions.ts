@@ -17,7 +17,7 @@ export const PERMISSIONS = [
   "room.view", "room.allocate", "room.manage",
   "billing.view", "billing.create", "billing.collect", "billing.refund", "billing.void",
   "message.manage",
-  "account.approve",
+  "account.approve", "account.manage",
   "report.view", "audit.view",
   "settings.manage", "role.manage",
 ] as const;
@@ -46,4 +46,4 @@ export const isLocked = (role: Role) => role === "super_admin" || role === "pati
 export const grantable = (role: Role): readonly Permission[] => (role === "doctor" ? without("role.manage") : without("role.manage", "consultation.write", "lab.order"));
 
 /** Whoever hands out a role with one of these must have it too, so nobody can raise their own access. */
-export const PRIVILEGED: readonly Permission[] = ["staff.manage", "audit.view", "settings.manage", "role.manage"];
+export const PRIVILEGED: readonly Permission[] = ["staff.manage", "account.manage", "audit.view", "settings.manage", "role.manage"];

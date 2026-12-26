@@ -47,5 +47,5 @@ src/
 - A payment is never edited. Money goes back as a refund with a reason, and a bill that was refunded in full can be voided.
 - Patients ask for an account. An administrator approves it (`account.approve`), a code goes out by SMS or email, and the person then chooses a username and password. A forgotten password uses the same kind of code.
 - Codes are stored as hashes, work once, allow 5 tries, and go out at most once a minute and 6 times a day for each person. Without keys in `.env`, `utils/notify.ts` prints them in the terminal, but never in production.
-- Passwords are only stored as hashes. Nobody can read one back; staff give a new temporary password instead.
+- Passwords are only stored as hashes. Nobody can read one back; staff give a new temporary password instead. `/accounts` (`account.manage`) lists every login for that, and only a super admin can do it for an administrator.
 - `/public` needs no sign-in: hospital details, active doctors, lab prices, and the contact form, which is rate limited.

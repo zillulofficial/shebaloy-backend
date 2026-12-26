@@ -192,6 +192,41 @@ describe("accounts", () => {
   });
 });
 
+describe("credentials page", () => {
+  const accounts = async (agent: Agent, query: object = {}) => (await agent.get("/api/v1/accounts").query(query).expect(200)).body.data.items as { _id: string; phone: string; username?: string }[];
+
+  it("lists every login without anything secret, for administrators only", async () => {
+    for (const agent of [desk, doctor, lab, rafiq.agent]) await agent.get("/api/v1/accounts").expect(403);
+    const [found] = await accounts(admin, { search: "rafiq" });
+    expect(found).toMatchObject({ phone: "01810000001", username: "rafiq" });
+    expect(found).not.toHaveProperty("passwordHash");
+    const all = (await admin.get("/api/v1/accounts/export").query({ role: "patient" }).expect(200)).body.data;
+    expect(all.length).toBeGreaterThan(1);
+    expect(JSON.stringify(all)).not.toMatch(/scrypt|passwordHash/);
+  });
+  it("replaces a password, and signs that person out", async () => {
+    const { agent } = await register("01810000030", "Lost");
+    const [lost] = await accounts(admin, { search: "01810000030" });
+    const access = (await admin.post(`/api/v1/accounts/${lost!._id}/password`).expect(200)).body.data;
+    expect(access).toMatchObject({ name: "Lost", username: "lost", phone: "01810000030" });
+    await agent.get("/api/v1/auth/me").expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "lost", password: PASSWORD }).expect(401);
+    const back = (await client().post("/api/v1/auth/login").send({ identifier: "lost", password: access.temporaryPassword }).expect(200)).body.data;
+    expect(back.mustChangePassword).toBe(true);
+  });
+  it("leaves administrators to the super admin, and nobody resets themselves", async () => {
+    const add = async (phone: string) => (await admin.post("/api/v1/staff").send({ name: "Manager", phone, designation: "Manager", loginRole: "admin" }).expect(201)).body.data.temporaryPassword;
+    const manager = await signIn("01700000021", await add("01700000021"));
+    await add("01700000022");
+    const idOf = async (phone: string) => (await accounts(admin, { search: phone }))[0]!._id;
+    const give = async (agent: Agent, phone: string) => agent.post(`/api/v1/accounts/${await idOf(phone)}/password`);
+    expect((await give(manager, "01700000022")).status).toBe(403);
+    expect((await give(manager, "01700000001")).status).toBe(403);
+    expect((await give(manager, "01700000021")).status).toBe(400);
+    expect((await give(admin, "01700000022")).status).toBe(200);
+  });
+});
+
 describe("booking", () => {
   it("gives one slot to one patient, even when two book at the same moment", async () => {
     const results = await Promise.all([book(rafiq.agent, "09:00"), book(salma.agent, "09:00")]);
