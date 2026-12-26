@@ -7,6 +7,31 @@ import * as models from "../src/modules/models.js";
 import { createStaff } from "../src/modules/staff/staff.service.js";
 import { addDays, DAYS, localDate } from "../src/utils/time.js";
 
+// Pretend gateways: what they were told, and what they answer about a payment
+const gateway = vi.hoisted(() => {
+  Object.assign(process.env, { SSLCOMMERZ_STORE_ID: "store", SSLCOMMERZ_STORE_PASSWORD: "secret", STRIPE_SECRET_KEY: "sk_test_x" });
+  return { started: [] as URLSearchParams[], paid: new Map<string, { amount: number; currency?: string }>(), down: false };
+});
+vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+  if (gateway.down) throw new Error("offline");
+  const url = new URL(input);
+  const reply = (body: object) => new Response(JSON.stringify(body));
+  if (init?.method === "POST") {
+    const body = init.body as URLSearchParams;
+    gateway.started.push(body);
+    return url.host === "api.stripe.com" ? reply({ id: `cs_${body.get("client_reference_id")}`, url: "https://stripe.example/pay" }) : reply({ status: "SUCCESS", GatewayPageURL: "https://ssl.example/pay" });
+  }
+  if (url.host === "api.stripe.com") {
+    const id = url.pathname.split("/").at(-1)!.slice(3);
+    const paid = gateway.paid.get(id);
+    return reply({ id: `cs_${id}`, client_reference_id: id, status: paid ? "complete" : "open", payment_status: paid ? "paid" : "unpaid", amount_total: paid?.amount, currency: paid?.currency ?? "bdt", payment_intent: "pi_1" });
+  }
+  const id = url.searchParams.get("val_id")?.slice(4) ?? url.searchParams.get("tran_id")!;
+  const paid = gateway.paid.get(id);
+  const found = paid ? { status: "VALID", tran_id: id, amount: (paid.amount / 100).toFixed(2), currency_type: paid.currency ?? "BDT", bank_tran_id: "B1" } : { status: "FAILED", tran_id: id };
+  return reply(url.pathname.includes("merchantTransID") ? { element: [found] } : found);
+});
+
 // Codes are caught here in place of being sent
 const sent = vi.hoisted(() => [] as { channel: string; to: string; text: string }[]);
 vi.mock("../src/utils/notify.js", async (original) => ({
@@ -224,6 +249,16 @@ describe("credentials page", () => {
     expect((await give(manager, "01700000001")).status).toBe(403);
     expect((await give(manager, "01700000021")).status).toBe(400);
     expect((await give(admin, "01700000022")).status).toBe(200);
+    // The Staff page follows the same rule
+    const { items } = (await admin.get("/api/v1/staff").query({ search: "01700000022" }).expect(200)).body.data;
+    const other = `/api/v1/staff/${items[0]._id}`;
+    const person = { name: "Manager", phone: "01700000022", designation: "Manager" };
+    await manager.post(`${other}/login`).expect(403);
+    await manager.patch(other).send({ ...person, loginRole: "nurse" }).expect(403);
+    await manager.delete(other).expect(403);
+    await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "admin" }).expect(403);
+    await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "nurse" }).expect(201);
+    await admin.post(`${other}/login`).expect(200);
   });
 });
 
@@ -354,6 +389,91 @@ describe("a full visit, from request to paid bill", () => {
     const report = (await admin.get("/api/v1/reports").query({ from: today, to: today }).expect(200)).body.data;
     expect(report.totals.received).toBe(100000);
     expect(report.byStatus.completed).toBe(1);
+  });
+});
+
+describe("online payment", () => {
+  const newBill = async (unitPrice = 50000) => (await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice }] }).expect(201)).body.data._id as string;
+  const start = (agent: Agent, invoiceId: string, by: string) => agent.post("/api/v1/payments").send({ invoiceId, gateway: by });
+  const bill = async (id: string) => (await salma.agent.get(`/api/v1/billing/me/${id}`).expect(200)).body.data;
+  const tranOf = () => (gateway.started.at(-1)!.get("tran_id") ?? gateway.started.at(-1)!.get("client_reference_id"))!;
+  const idOf = async () => (await models.PaymentModel.findOne({ tranId: tranOf() }))!.id as string;
+  const check = async () => salma.agent.post(`/api/v1/payments/${await idOf()}/check`);
+  // SSLCommerz posts from its own site, without our header or login
+  const comeBack = (body: object, where = "return") => request(app).post(`/api/v1/payments/sslcommerz/${where}`).type("form").send(body);
+
+  it("lets only the patient of the bill pay it, for what is due, and tells the gateway nothing medical", async () => {
+    const id = await newBill();
+    await start(rafiq.agent, id, "stripe").expect(404);
+    await start(desk, id, "stripe").expect(403);
+    await start(client(), id, "stripe").expect(401);
+    expect((await start(salma.agent, id, "sslcommerz").expect(201)).body.data.url).toBe("https://ssl.example/pay");
+    expect(gateway.started.at(-1)!.get("total_amount")).toBe("500.00");
+    expect(gateway.started.at(-1)!.toString()).not.toContain("Bandage");
+    await start(salma.agent, id, "stripe").expect(201);
+    expect(gateway.started.at(-1)!.get("line_items[0][price_data][unit_amount]")).toBe("50000");
+    await start(salma.agent, await newBill(500), "sslcommerz").expect(400);
+    // The desk can't write down an online payment by hand
+    await desk.post(`/api/v1/billing/${id}/payments`).send({ amount: 100, method: "online" }).expect(400);
+  });
+  it("believes SSLCommerz, never the browser, and counts a payment once", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "sslcommerz").expect(201);
+    const body = { tran_id: tranOf(), val_id: `val_${tranOf()}`, status: "VALID", amount: "500.00" };
+    await comeBack(body).expect(303);
+    expect((await bill(id)).due).toBe(50000);
+    // A try that failed first can still turn out to be paid
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    const answers = await Promise.all([comeBack(body), comeBack(body, "ipn"), check(), comeBack({ tran_id: tranOf() })]);
+    expect(answers[0]!.headers.location).toBe(`http://localhost:3100/patient-portal/billing/${id}?payment=${await idOf()}`);
+    const paid = await bill(id);
+    expect(paid).toMatchObject({ status: "paid", due: 0, paid: 50000 });
+    expect(paid.payments).toHaveLength(1);
+    expect(paid.payments[0]).toMatchObject({ method: "online", receivedBy: "SSLCommerz", reference: "B1" });
+    expect((await check()).body.data.status).toBe("paid");
+    await start(salma.agent, id, "stripe").expect(409);
+    const logs = await models.AuditLogModel.find({ targetId: id, action: "billing.payment" });
+    expect(logs).toHaveLength(1);
+    await comeBack({ tran_id: "nobody" }).expect(303).expect("location", "http://localhost:3100/patient-portal/billing");
+    await comeBack({}, "ipn").expect(200);
+  });
+  it("takes a Stripe payment, also when the patient closed the page and starts again", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    expect((await check()).body.data.status).toBe("pending");
+    expect((await salma.agent.get(`/api/v1/payments/options/${id}`).expect(200)).body.data).toEqual({ gateways: ["sslcommerz", "stripe"], waiting: await idOf() });
+    await rafiq.agent.post(`/api/v1/payments/${await idOf()}/check`).expect(404);
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    await start(salma.agent, id, "stripe").expect(409);
+    expect((await bill(id)).payments).toHaveLength(1);
+  });
+  it("refuses a wrong amount or currency, and survives a gateway that is down", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    gateway.paid.set(tranOf(), { amount: 100 });
+    expect((await check()).status).toBe(409);
+    gateway.paid.set(tranOf(), { amount: 50000, currency: "usd" });
+    expect((await check()).status).toBe(409);
+    gateway.down = true;
+    expect((await check()).status).toBe(502);
+    await start(salma.agent, id, "sslcommerz").expect(502);
+    gateway.down = false;
+    expect((await bill(id)).due).toBe(50000);
+  });
+  it("shows the desk money that came for a settled bill, until it is given back", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    await desk.post(`/api/v1/billing/${id}/payments`).send({ amount: 50000, method: "cash" }).expect(200);
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    expect((await check()).body.data.status).toBe("extra");
+    expect(await bill(id)).toMatchObject({ paid: 50000, due: 0 });
+    const extra = (await desk.get(`/api/v1/payments/extra/${id}`).expect(200)).body.data;
+    expect(extra).toHaveLength(1);
+    await salma.agent.get(`/api/v1/payments/extra/${id}`).expect(403);
+    await desk.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(403);
+    await admin.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(200);
+    await admin.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(409);
+    expect((await check()).body.data.status).toBe("returned");
   });
 });
 

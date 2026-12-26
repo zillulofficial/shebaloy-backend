@@ -12,6 +12,7 @@ export { DocumentModel } from "./document/document.model.js";
 export { LabOrderModel, LabTestModel } from "./lab/lab.model.js";
 export { MessageModel } from "./message/message.model.js";
 export { PatientModel } from "./patient/patient.model.js";
+export { PaymentModel } from "./payment/payment.model.js";
 export { PrescriptionModel } from "./prescription/prescription.model.js";
 export { AdmissionModel, RoomModel } from "./room/room.model.js";
 export { RoleModel } from "./role/role.model.js";

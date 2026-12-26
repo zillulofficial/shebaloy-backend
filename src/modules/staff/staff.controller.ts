@@ -6,7 +6,7 @@ import { audit } from "../audit-log/auditLog.service.js";
 import * as service from "./staff.service.js";
 import { staffListQuery, staffSchema } from "./staff.validator.js";
 
-const actor = (req: Request) => ({ id: currentUser(req).id as string, permissions: req.permissions ?? [] });
+const actor = (req: Request) => ({ id: currentUser(req).id as string, role: currentUser(req).role, permissions: req.permissions ?? [] });
 
 export const list: RequestHandler = async (req, res) => {
   sendSuccess(res, await service.listStaff(staffListQuery.parse(req.query)));

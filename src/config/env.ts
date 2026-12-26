@@ -14,6 +14,10 @@ const schema = z.object({
   // Google shows it in groups of four, with spaces
   EMAIL_APP_PASSWORD: optional.transform((v) => v?.replace(/\s/g, "")),
   SMS_API_KEY: optional,
+  // Online payment, in test mode. A gateway without its key is not offered.
+  SSLCOMMERZ_STORE_ID: optional,
+  SSLCOMMERZ_STORE_PASSWORD: optional,
+  STRIPE_SECRET_KEY: optional.refine((v) => !v || /^(sk|rk)_test_/.test(v), "Only a test key works for now. It starts with sk_test_."),
   SESSION_DAYS: z.coerce.number().min(1).max(30).default(7),
 });
 

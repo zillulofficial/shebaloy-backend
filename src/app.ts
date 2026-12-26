@@ -22,6 +22,7 @@ import healthRoutes from "./modules/health/health.route.js";
 import labRoutes from "./modules/lab/lab.route.js";
 import messageRoutes from "./modules/message/message.route.js";
 import patientRoutes from "./modules/patient/patient.route.js";
+import paymentRoutes, { gatewayRoutes } from "./modules/payment/payment.route.js";
 import prescriptionRoutes from "./modules/prescription/prescription.route.js";
 import publicRoutes from "./modules/public/public.route.js";
 import reportRoutes from "./modules/report/report.route.js";
@@ -50,6 +51,8 @@ app.use("/api/v1/health", healthRoutes);
 app.use("/api/v1", apiRateLimiter);
 app.use(express.json({ limit: "200kb" }));
 app.use(cookieParser());
+// The payment gateway posts here itself, so before our own header is asked for
+app.use("/api/v1/payments", gatewayRoutes);
 app.use("/api/v1", requireClientHeader);
 
 app.use("/api/v1/public", publicRoutes);
@@ -69,6 +72,7 @@ app.use("/api/v1/lab", labRoutes);
 app.use("/api/v1/documents", documentRoutes);
 app.use("/api/v1/rooms", roomRoutes);
 app.use("/api/v1/billing", billingRoutes);
+app.use("/api/v1/payments", paymentRoutes);
 app.use("/api/v1/reports", reportRoutes);
 app.use("/api/v1/roles", roleRoutes);
 app.use("/api/v1/settings", settingRoutes);

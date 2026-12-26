@@ -2,7 +2,10 @@ import mongoose, { Schema } from "mongoose";
 import { hospitalField } from "../../config/hospital.js";
 
 export const INVOICE_STATUSES = ["unpaid", "partial", "paid", "refunded", "void"] as const;
-export const PAYMENT_METHODS = ["cash", "card", "bkash", "nagad", "bank"] as const;
+/** What the desk can take. */
+export const DESK_METHODS = ["cash", "card", "bkash", "nagad", "bank"] as const;
+/** "online" is only written after the gateway confirmed it. */
+export const PAYMENT_METHODS = [...DESK_METHODS, "online"] as const;
 
 /** All amounts are in paisa. */
 const invoiceSchema = new Schema(
@@ -22,7 +25,7 @@ const invoiceSchema = new Schema(
     refunded: { type: Number, default: 0 },
     status: { type: String, enum: INVOICE_STATUSES, default: "unpaid" },
     isActive: { type: Boolean, default: true },
-    payments: [{ _id: false, amount: { type: Number, required: true }, method: { type: String, enum: PAYMENT_METHODS, required: true }, reference: String, receivedBy: String, at: { type: Date, default: Date.now } }],
+    payments: [{ _id: false, amount: { type: Number, required: true }, method: { type: String, enum: PAYMENT_METHODS, required: true }, reference: String, receivedBy: String, onlineId: Schema.Types.ObjectId, at: { type: Date, default: Date.now } }],
     refunds: [{ _id: false, amount: { type: Number, required: true }, method: { type: String, enum: PAYMENT_METHODS, required: true }, reason: { type: String, required: true }, refundedBy: String, at: { type: Date, default: Date.now } }],
     createdByName: String,
     voidReason: String,
