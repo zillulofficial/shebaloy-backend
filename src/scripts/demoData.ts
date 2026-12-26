@@ -85,8 +85,8 @@ export async function seedDemo() {
   }
 
   // People waiting for approval
-  for (const [name, phone, email, gender] of [["Imran Hossain", "01910000001", "imran@example.com", "male"], ["Farzana Yasmin", "01910000002", undefined, "female"]] as const) {
-    await m.AccountRequestModel.create({ name, phone, email, gender, dateOfBirth: "1994-03-12", channel: email ? "email" : "sms" });
+  for (const [name, phone, email, gender] of [["Imran Hossain", "01910000001", "imran@example.com", "male"], ["Farzana Yasmin", "01910000002", "farzana@example.com", "female"]] as const) {
+    await m.AccountRequestModel.create({ name, phone, email, gender, dateOfBirth: "1994-03-12", channel: "email" });
   }
 
   const tests = await m.LabTestModel.create(TESTS.map(([code, name, category, price, unit, referenceRange]) => ({ code, name, category, price: price * 100, unit, referenceRange })));

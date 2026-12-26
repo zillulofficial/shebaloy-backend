@@ -1,6 +1,7 @@
 import type { Types } from "mongoose";
 import type { z } from "zod";
 import { AppError } from "../../utils/appError.js";
+import { channels } from "../../utils/notify.js";
 import { paginate, searchFilter } from "../../utils/query.js";
 import { sendCode } from "../auth/otp.service.js";
 import { UserModel } from "../user/user.model.js";
@@ -26,7 +27,9 @@ export async function listRequests({ status, search, ...page }: z.infer<typeof a
 
 /** Sends the code that lets this person choose a username and password. */
 export async function sendSetupCode(request: AccountRequestDoc) {
-  return sendCode({ purpose: "setup", targetId: request._id, channel: request.channel, to: request.channel === "email" ? request.email! : request.phone });
+  // Someone who asked for SMS while it is off still gets the code when we have an email
+  const channel = request.channel === "sms" && !channels.sms && request.email ? "email" : request.channel;
+  return sendCode({ purpose: "setup", targetId: request._id, channel, to: channel === "email" ? request.email! : request.phone });
 }
 
 /** Only a pending request can be decided, so two administrators never decide the same one. */

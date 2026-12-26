@@ -47,7 +47,12 @@ src/
 - A payment is never edited. Money goes back as a refund with a reason, and a bill that was refunded in full can be voided.
 - Patients can pay a bill online with SSLCommerz or Stripe, on the gateway's own page. `modules/payment` never believes the browser: it asks the gateway, compares amount and currency, and adds the money to the bill in one step that can't happen twice. Money that arrives for a bill that is already settled is shown to the desk, to give back.
 - Payments run in test mode only. Before going live: the live SSLCommerz address in `sslcommerz.ts`, live keys, and a Stripe webhook, so a payment also arrives when someone closes the page (today it is picked up when the patient opens the bill again).
-- Patients ask for an account. An administrator approves it (`account.approve`), a code goes out by SMS or email, and the person then chooses a username and password. A forgotten password uses the same kind of code.
+- Patients ask for an account. An administrator approves it (`account.approve`), a code goes out by email, and the person then chooses a username and password. A forgotten password uses the same kind of code.
 - Codes are stored as hashes, work once, allow 5 tries, and go out at most once a minute and 6 times a day for each person. Without keys in `.env`, `utils/notify.ts` prints them in the terminal, but never in production.
+- Someone without an email on their account can't use "Forgot password". Staff give a new temporary password.
 - Passwords are only stored as hashes. Nobody can read one back; staff give a new temporary password instead. `/accounts` (`account.manage`) lists every login for that, and only a super admin can do it for an administrator.
 - `/public` needs no sign-in: hospital details, active doctors, lab prices, and the contact form, which is rate limited.
+
+## Planned
+
+- Codes by SMS. The sms.net.bd connection is written but not tested against the real service. It costs money per message, so it is off: put `SMS_API_KEY` in `.env` and SMS becomes a choice by itself.

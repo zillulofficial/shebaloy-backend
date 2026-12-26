@@ -7,8 +7,11 @@ export type Channel = (typeof CHANNELS)[number];
 type Message = { subject: string; text: string };
 
 const configured: Record<Channel, boolean> = { sms: Boolean(env.SMS_API_KEY), email: Boolean(env.EMAIL_USER && env.EMAIL_APP_PASSWORD) };
-/** What people may choose. Without a key, a message is printed in the terminal, but never on a live site. */
-export const channels: Record<Channel, boolean> = { sms: configured.sms || !isProd, email: configured.email || !isProd };
+/**
+ * What people may choose. SMS is planned: it switches on by itself once SMS_API_KEY is in .env.
+ * Without a Gmail key, an email is printed in the terminal, but never on a live site.
+ */
+export const channels: Record<Channel, boolean> = { sms: configured.sms, email: configured.email || !isProd };
 
 let mailer: Transporter | undefined;
 async function sendEmail(to: string, { subject, text }: Message) {
@@ -25,7 +28,8 @@ async function sendSms(to: string, { text }: Message) {
 
 export async function notify(channel: Channel, to: string, message: Message) {
   if (!configured[channel]) {
-    if (isProd) throw new AppError(503, channel === "sms" ? "SMS is not set up yet" : "Email is not set up yet");
+    if (channel === "sms") throw new AppError(503, "SMS is not set up yet");
+    if (isProd) throw new AppError(503, "Email is not set up yet");
     console.log(`\n[${channel} to ${to}] ${message.text}\n`);
     return;
   }
@@ -33,6 +37,6 @@ export async function notify(channel: Channel, to: string, message: Message) {
     await (channel === "sms" ? sendSms : sendEmail)(to, message);
   } catch (err) {
     console.error(`Could not send ${channel}:`, err instanceof Error ? err.message : err);
-    throw new AppError(502, channel === "sms" ? "The SMS could not be sent. Try again in a moment, or choose email." : "The email could not be sent. Try again in a moment, or choose SMS.");
+    throw new AppError(502, channel === "sms" ? "The SMS could not be sent. Try again in a moment, or choose email." : "The email could not be sent. Try again in a moment.");
   }
 }

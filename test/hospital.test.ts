@@ -4,12 +4,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app from "../src/app.js";
 import { connectDB, disconnectDB } from "../src/config/db.js";
 import * as models from "../src/modules/models.js";
+import { channels } from "../src/utils/notify.js";
 import { createStaff } from "../src/modules/staff/staff.service.js";
 import { addDays, DAYS, localDate } from "../src/utils/time.js";
 
 // Pretend gateways: what they were told, and what they answer about a payment
 const gateway = vi.hoisted(() => {
-  Object.assign(process.env, { SSLCOMMERZ_STORE_ID: "store", SSLCOMMERZ_STORE_PASSWORD: "secret", STRIPE_SECRET_KEY: "sk_test_x" });
+  Object.assign(process.env, { SMS_API_KEY: "test", EMAIL_USER: "", EMAIL_APP_PASSWORD: "", SSLCOMMERZ_STORE_ID: "store", SSLCOMMERZ_STORE_PASSWORD: "secret", STRIPE_SECRET_KEY: "sk_test_x" });
   return { started: [] as URLSearchParams[], paid: new Map<string, { amount: number; currency?: string }>(), down: false };
 });
 vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
@@ -214,6 +215,22 @@ describe("accounts", () => {
     await agent.get("/api/v1/auth/me").expect(401);
     await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: PASSWORD }).expect(401);
     await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: "Another456" }).expect(200);
+  });
+});
+
+describe("while SMS is not set up", () => {
+  it("offers email only, and moves an older SMS request to email", async () => {
+    channels.sms = false;
+    try {
+      expect((await client().get("/api/v1/auth/channels").expect(200)).body.data).toEqual({ sms: false, email: true });
+      await ask("01810000041", "By text").expect(400);
+      await client().post("/api/v1/auth/code").send({ purpose: "reset", identifier: "rafiq", channel: "sms" }).expect(400);
+      await models.AccountRequestModel.create({ name: "Older", phone: "01810000042", email: "older@example.com", gender: "male", dateOfBirth: "1990-05-01", channel: "sms" });
+      await admin.post(`/api/v1/account-requests/${await requestId("01810000042")}/approve`).expect(200);
+      expect(sent.at(-1)).toMatchObject({ channel: "email", to: "older@example.com" });
+    } finally {
+      channels.sms = true;
+    }
   });
 });
 

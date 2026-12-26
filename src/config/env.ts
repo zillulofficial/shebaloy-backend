@@ -9,10 +9,11 @@ const schema = z.object({
   PORT: z.coerce.number().default(5100),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is missing. Add it to .env, or run `npm run dev:demo` for sample data."),
   CLIENT_URL: z.url().default("http://localhost:3100"),
-  // Codes by email (a Gmail account with an app password) and by SMS (sms.net.bd). Left empty, codes are printed in the terminal while developing.
+  // Codes by email: a Gmail account with an app password. Left empty, codes are printed in the terminal while developing.
   EMAIL_USER: optional,
   // Google shows it in groups of four, with spaces
   EMAIL_APP_PASSWORD: optional.transform((v) => v?.replace(/\s/g, "")),
+  // Planned: codes by SMS (sms.net.bd). They are off until this key is set.
   SMS_API_KEY: optional,
   // Online payment, in test mode. A gateway without its key is not offered.
   SSLCOMMERZ_STORE_ID: optional,
