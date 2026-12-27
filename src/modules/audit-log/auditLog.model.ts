@@ -1,7 +1,9 @@
 import mongoose, { Schema } from "mongoose";
+import { hospitalField } from "../../config/hospital.js";
 
 const auditLogSchema = new Schema(
   {
+    hospitalId: hospitalField,
     actorId: { type: Schema.Types.ObjectId, ref: "User" },
     actorName: { type: String, required: true },
     actorRole: { type: String, required: true },

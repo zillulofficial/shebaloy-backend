@@ -13,6 +13,7 @@ router.post("/", authorize("billing.create"), controller.create);
 router.get("/charges/:id", authorize("billing.create"), controller.charges);
 router.get("/:id", authorize("billing.view"), controller.get);
 router.post("/:id/payments", authorize("billing.collect"), controller.pay);
+router.post("/:id/refunds", authorize("billing.refund"), controller.refund);
 router.post("/:id/void", authorize("billing.void"), controller.cancel);
 
 export default router;

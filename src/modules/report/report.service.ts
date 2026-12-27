@@ -5,15 +5,19 @@ import { PatientModel } from "../patient/patient.model.js";
 
 const localDay = (field: string) => ({ $dateToString: { date: field, format: "%Y-%m-%d", timezone: TIMEZONE } });
 
-/** Money received, grouped by day or by method. */
-export const receivedBy = (from: string, to: string, group: "day" | "method") =>
-  InvoiceModel.aggregate<{ _id: string; amount: number }>([
-    { $match: { "payments.at": { $gte: startOfDay(from), $lt: endOfDay(to) } } },
-    { $unwind: "$payments" },
-    { $match: { "payments.at": { $gte: startOfDay(from), $lt: endOfDay(to) } } },
-    { $group: { _id: group === "day" ? localDay("$payments.at") : "$payments.method", amount: { $sum: "$payments.amount" } } },
+/** Money received less money given back, grouped by day or by method. */
+export function receivedBy(from: string, to: string, group: "day" | "method") {
+  const at = { $gte: startOfDay(from), $lt: endOfDay(to) };
+  const refunds = { $map: { input: { $ifNull: ["$refunds", []] }, in: { at: "$$this.at", method: "$$this.method", amount: { $multiply: ["$$this.amount", -1] } } } };
+  return InvoiceModel.aggregate<{ _id: string; amount: number; refunded: number }>([
+    { $match: { $or: [{ "payments.at": at }, { "refunds.at": at }] } },
+    { $project: { moves: { $concatArrays: ["$payments", refunds] } } },
+    { $unwind: "$moves" },
+    { $match: { "moves.at": at } },
+    { $group: { _id: group === "day" ? localDay("$moves.at") : "$moves.method", amount: { $sum: "$moves.amount" }, refunded: { $sum: { $max: [0, { $multiply: ["$moves.amount", -1] }] } } } },
     { $sort: { amount: -1 } },
   ]);
+}
 
 export async function buildReport(from: string, to: string) {
   const inRange = { date: { $gte: from, $lte: to } };
@@ -46,7 +50,7 @@ export async function buildReport(from: string, to: string) {
   return {
     from,
     to,
-    totals: { appointments: sum("appointments"), patients: sum("patients"), received: sum("revenue"), billed: billed[0]?.total ?? 0, due: billed[0]?.due ?? 0, bills: billed[0]?.count ?? 0 },
+    totals: { appointments: sum("appointments"), patients: sum("patients"), received: sum("revenue"), refunded: revenueDays.reduce((total, day) => total + day.refunded, 0), billed: billed[0]?.total ?? 0, due: billed[0]?.due ?? 0, bills: billed[0]?.count ?? 0 },
     byStatus: Object.fromEntries(byStatus.map((s) => [s._id, s.count])),
     byDepartment,
     byDoctor,

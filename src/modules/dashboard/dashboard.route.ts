@@ -9,7 +9,7 @@ const router = Router();
 router.get("/", authenticate, async (req, res) => {
   const user = currentUser(req);
   if (user.role === "patient") throw new AppError(403, "For staff only");
-  sendSuccess(res, await getDashboard(user));
+  sendSuccess(res, await getDashboard(user, req.permissions ?? []));
 });
 
 export default router;

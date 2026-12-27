@@ -5,7 +5,7 @@ import { staffSchema } from "../modules/staff/staff.validator.js";
 
 // npm run admin:create -- "Full Name" 017XXXXXXXX [email]
 const [name, phone, email] = process.argv.slice(2);
-const input = staffSchema.safeParse({ name, phone, email, designation: "Administrator", loginRole: "admin" });
+const input = staffSchema.safeParse({ name, phone, email, designation: "Super admin", loginRole: "super_admin" });
 if (!input.success) {
   console.error('Usage: npm run admin:create -- "Full Name" 017XXXXXXXX [email]');
   process.exit(1);
@@ -13,5 +13,5 @@ if (!input.success) {
 await connectDB();
 await StaffModel.init();
 const { temporaryPassword } = await createStaff(input.data);
-console.log(`Admin ready. Sign in with ${input.data.phone} and the temporary password ${temporaryPassword}. You will be asked to change it.`);
+console.log(`Super admin ready. Sign in with ${input.data.phone} and the temporary password ${temporaryPassword}. You will be asked to change it.`);
 await disconnectDB();

@@ -1,9 +1,9 @@
 import { Router } from "express";
-import { can } from "../../config/permissions.js";
-import { authenticate, currentUser } from "../../middlewares/auth.middleware.js";
+import { authenticate, currentUser, requireAccess } from "../../middlewares/auth.middleware.js";
 import { sendSuccess } from "../../utils/apiResponse.js";
 import { AppError } from "../../utils/appError.js";
 import { idParam } from "../../utils/query.js";
+import { audit } from "../audit-log/auditLog.service.js";
 import { assertPatientAccess } from "../patient/patient.service.js";
 import { PrescriptionModel } from "./prescription.model.js";
 
@@ -17,8 +17,9 @@ router.get("/:id", authenticate, async (req, res) => {
   if (user.role === "patient") {
     if (String(prescription.patientId) !== String(user.patientId)) throw new AppError(404, "Prescription not found");
   } else {
-    if (!can(user.role, "record.view")) throw new AppError(403, "You don't have access to this");
+    requireAccess(req, "record.view");
     await assertPatientAccess(user, prescription.patientId);
+    await audit(req, "record.prescription", `Opened prescription ${prescription.prescriptionNo}`, { type: "prescription", id: prescription.id });
   }
   await prescription.populate([{ path: "patientId", select: "name patientNo gender dateOfBirth phone" }, { path: "doctorId", select: "name specialization qualifications bmdcNo chamber" }]);
   sendSuccess(res, prescription);

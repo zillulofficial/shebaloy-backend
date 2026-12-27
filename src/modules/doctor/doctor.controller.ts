@@ -34,6 +34,14 @@ export const update: RequestHandler = async (req, res) => {
   sendSuccess(res, doctor, "Doctor updated");
 };
 
+/** With a picture in the body it is saved, without one it is removed. */
+export const setPhoto = (own: boolean): RequestHandler => async (req, res) => {
+  const removing = req.method === "DELETE";
+  const doctor = await service.setPhoto(own ? ownId(req) : idParam(req.params), removing ? undefined : (req.body ?? null));
+  await audit(req, "doctor.photo", `${removing ? "Removed" : "Changed"} the photo of ${doctor.name}`, { type: "doctor", id: doctor.id });
+  sendSuccess(res, doctor, removing ? "Photo removed" : "Photo saved");
+};
+
 const activate = (isActive: boolean): RequestHandler => async (req, res) => {
   const doctor = await service.setActive(idParam(req.params), isActive);
   await audit(req, isActive ? "doctor.restore" : "doctor.remove", `${isActive ? "Restored" : "Removed"} doctor ${doctor.name}`, { type: "doctor", id: doctor.id });

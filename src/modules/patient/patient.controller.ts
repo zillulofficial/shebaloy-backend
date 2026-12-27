@@ -1,6 +1,5 @@
 import type { RequestHandler } from "express";
-import { can } from "../../config/permissions.js";
-import { currentUser } from "../../middlewares/auth.middleware.js";
+import { currentUser, requireAccess } from "../../middlewares/auth.middleware.js";
 import { sendSuccess } from "../../utils/apiResponse.js";
 import { AppError } from "../../utils/appError.js";
 import { idParam } from "../../utils/query.js";
@@ -51,7 +50,7 @@ export const login: RequestHandler = async (req, res) => {
 export const record: RequestHandler = async (req, res) => {
   const user = currentUser(req);
   const id = idParam(req.params);
-  if (!can(user.role, "record.view")) throw new AppError(403, "You don't have access to this");
+  requireAccess(req, "record.view");
   await service.assertPatientAccess(user, id);
   const patient = await service.getPatient(id);
   const data = await service.getRecord(user, id);

@@ -4,7 +4,7 @@ import { sendSuccess } from "../../utils/apiResponse.js";
 import { idParam } from "../../utils/query.js";
 import { audit } from "../audit-log/auditLog.service.js";
 import * as service from "./appointment.service.js";
-import { appointmentListQuery, bookSchema, deskBookSchema, statusSchema } from "./appointment.validator.js";
+import { appointmentListQuery, bookSchema, deskBookSchema, moveSchema, statusSchema } from "./appointment.validator.js";
 
 export const list: RequestHandler = async (req, res) => {
   sendSuccess(res, await service.listAppointments(currentUser(req), appointmentListQuery.parse(req.query)));
@@ -30,6 +30,12 @@ export const bookMine: RequestHandler = async (req, res) => {
   const appointment = await service.book(user.patientId!, bookSchema.parse(req.body), { name: user.name, from: "patient" });
   await audit(req, "appointment.book", `Requested ${appointment.appointmentNo}`, { type: "appointment", id: appointment.id });
   sendSuccess(res, appointment, "Request sent. The hospital will confirm it.", 201);
+};
+
+export const move: RequestHandler = async (req, res) => {
+  const appointment = await service.moveAppointment(idParam(req.params), moveSchema.parse(req.body), currentUser(req).name);
+  await audit(req, "appointment.move", `Moved ${appointment.appointmentNo} to ${appointment.date} ${appointment.time}`, { type: "appointment", id: appointment.id });
+  sendSuccess(res, appointment, "Appointment moved");
 };
 
 /** Shared by staff and patients: the service decides who may do what. */

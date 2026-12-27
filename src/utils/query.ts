@@ -20,10 +20,12 @@ export const listQuery = z.object({
 
 export const idParam = (params: unknown) => z.object({ id: objectId }).parse(params).id;
 
-/** Case-insensitive "contains" match on several fields, with the user's text escaped. */
+/** Case-insensitive "contains", with the user's text escaped. */
+export const searchPattern = (text: string) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+/** Matches the text in any of these fields. */
 export function searchFilter(search: string | undefined, fields: string[]) {
   if (!search) return {};
-  const pattern = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  const pattern = searchPattern(search);
   return { $or: fields.map((field) => ({ [field]: pattern })) };
 }
 

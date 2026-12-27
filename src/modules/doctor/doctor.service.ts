@@ -2,6 +2,7 @@ import type { Types } from "mongoose";
 import type { z } from "zod";
 import { AppError } from "../../utils/appError.js";
 import { nextNumber } from "../../utils/counter.js";
+import { imageType } from "../../utils/fileType.js";
 import { paginate, searchFilter } from "../../utils/query.js";
 import { AppointmentModel } from "../appointment/appointment.model.js";
 import { DepartmentModel } from "../department/department.model.js";
@@ -48,6 +49,21 @@ export async function updateDoctor(id: Id, input: z.infer<typeof doctorSchema> |
   doctor.set({ ...input, email: input.email });
   await doctor.save();
   return getDoctor(id);
+}
+
+/** Without a picture, the photo is removed. */
+export async function setPhoto(id: Id, photo?: unknown) {
+  const photoType = photo === undefined ? null : imageType(photo);
+  if (photo !== undefined && !photoType) throw new AppError(400, "Upload a PNG or JPG picture");
+  const change = photoType ? { $set: { photo, photoType, photoVersion: Date.now() } } : { $unset: { photo: 1, photoType: 1, photoVersion: 1 } };
+  await DoctorModel.updateOne({ _id: id }, change);
+  return getDoctor(id);
+}
+
+/** For anyone, so only while the doctor works here. */
+export async function getPhoto(id: Id) {
+  const doctor = await DoctorModel.findOne({ _id: id, isActive: true }).select("photo photoType");
+  return doctor?.photo && doctor.photoType ? { data: doctor.photo, type: doctor.photoType } : null;
 }
 
 /** Past prescriptions still need the doctor, so removing one closes the account and hides the profile. */

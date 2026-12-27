@@ -9,7 +9,7 @@ import { PatientModel } from "../patient/patient.model.js";
 import { getSlots } from "../schedule/schedule.service.js";
 import type { UserDoc } from "../user/user.model.js";
 import { AppointmentModel, type AppointmentStatus } from "./appointment.model.js";
-import type { appointmentListQuery, bookSchema, statusSchema } from "./appointment.validator.js";
+import type { appointmentListQuery, bookSchema, moveSchema, statusSchema } from "./appointment.validator.js";
 
 type Id = Types.ObjectId | string;
 
@@ -31,21 +31,55 @@ const NEXT: Record<AppointmentStatus, Partial<Record<AppointmentStatus, ("desk" 
 };
 const CLOSED: AppointmentStatus[] = ["completed", "cancelled", "no_show"];
 
-export async function book(patientId: Id, input: z.infer<typeof bookSchema>, by: { name: string; from: "patient" | "desk" }) {
-  const [patient, doctor] = await Promise.all([PatientModel.exists({ _id: patientId, isArchived: false }), DoctorModel.findOne({ _id: input.doctorId, isActive: true })]);
-  if (!patient) throw new AppError(404, "Patient not found");
+const MOVABLE: AppointmentStatus[] = ["requested", "confirmed"];
+type Time = { doctorId: string; date: string; time: string };
+
+async function doctorWithFreeTime({ doctorId, date, time }: Time) {
+  const doctor = await DoctorModel.findOne({ _id: doctorId, isActive: true });
   if (!doctor) throw new AppError(404, "Doctor not found");
-  const { slots } = await getSlots(input.doctorId, input.date);
-  if (!slots.some((s) => s.time === input.time && s.available)) throw new AppError(409, "This time is no longer free. Please pick another.");
+  const { slots } = await getSlots(doctorId, date);
+  if (!slots.some((s) => s.time === time && s.available)) throw new AppError(409, "This time is no longer free. Please pick another.");
+  return doctor;
+}
+
+/** The unique indexes stop double booking. This turns their error into words. */
+async function timeConflict(err: unknown, patientId: Id, { date, time }: Time) {
+  if ((err as { code?: number }).code !== 11000) return err;
+  const own = await AppointmentModel.exists({ patientId, date, time, holdsSlot: true });
+  return new AppError(409, own ? "This patient already has an appointment at that time" : "Someone just took this time. Please pick another.");
+}
+
+export async function book(patientId: Id, input: z.infer<typeof bookSchema>, by: { name: string; from: "patient" | "desk" }) {
+  if (!(await PatientModel.exists({ _id: patientId, isArchived: false }))) throw new AppError(404, "Patient not found");
+  const doctor = await doctorWithFreeTime(input);
 
   // The desk confirms as it books. A patient's own booking waits for the desk.
   const status = by.from === "desk" ? "confirmed" : "requested";
   try {
     return await AppointmentModel.create({ ...input, patientId, departmentId: doctor.departmentId, fee: doctor.consultationFee, appointmentNo: await nextNumber("A"), status, bookedBy: by.from, history: [{ status, by: by.name }] });
   } catch (err) {
-    if ((err as { code?: number }).code !== 11000) throw err;
-    const own = await AppointmentModel.exists({ patientId, date: input.date, time: input.time, holdsSlot: true });
-    throw new AppError(409, own ? "This patient already has an appointment at that time" : "Someone just took this time. Please pick another.");
+    throw await timeConflict(err, patientId, input);
+  }
+}
+
+/** Another doctor or time for an open appointment. It keeps its number, its status and its history. */
+export async function moveAppointment(id: Id, to: z.infer<typeof moveSchema>, by: string) {
+  const old = await AppointmentModel.findById(id).populate<{ doctorId: { _id: Types.ObjectId; name: string } }>("doctorId", "name");
+  if (!old) throw new AppError(404, "Appointment not found");
+  if (!MOVABLE.includes(old.status)) throw new AppError(409, "Only an appointment that has not started can be moved");
+  const doctor = await doctorWithFreeTime(to);
+  // The agreed fee stays, unless the patient now sees someone else
+  const newDoctor = String(old.doctorId._id) !== to.doctorId && { doctorId: doctor._id, departmentId: doctor.departmentId, fee: doctor.consultationFee };
+  try {
+    const moved = await AppointmentModel.findOneAndUpdate(
+      { _id: id, status: old.status, doctorId: old.doctorId._id, date: old.date, time: old.time },
+      { $set: { date: to.date, time: to.time, ...newDoctor }, $push: { history: { status: old.status, by, note: `Moved from ${old.doctorId.name}, ${old.date} ${old.time}` } } },
+      { returnDocument: "after" },
+    ).populate(appointmentPeople);
+    if (!moved) throw new AppError(409, "Someone just updated this appointment. Refresh and try again.");
+    return moved;
+  } catch (err) {
+    throw await timeConflict(err, old.patientId, to);
   }
 }
 
