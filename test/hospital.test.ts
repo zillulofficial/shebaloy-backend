@@ -1,11 +1,45 @@
 import mongoose from "mongoose";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import app from "../src/app.js";
 import { connectDB, disconnectDB } from "../src/config/db.js";
 import * as models from "../src/modules/models.js";
+import { channels } from "../src/utils/notify.js";
 import { createStaff } from "../src/modules/staff/staff.service.js";
 import { addDays, DAYS, localDate } from "../src/utils/time.js";
+
+// Pretend gateways: what they were told, and what they answer about a payment
+const gateway = vi.hoisted(() => {
+  Object.assign(process.env, { SMS_API_KEY: "test", EMAIL_USER: "", EMAIL_APP_PASSWORD: "", SSLCOMMERZ_STORE_ID: "store", SSLCOMMERZ_STORE_PASSWORD: "secret", STRIPE_SECRET_KEY: "sk_test_x" });
+  return { started: [] as URLSearchParams[], paid: new Map<string, { amount: number; currency?: string }>(), down: false };
+});
+vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+  if (gateway.down) throw new Error("offline");
+  const url = new URL(input);
+  const reply = (body: object) => new Response(JSON.stringify(body));
+  if (init?.method === "POST") {
+    const body = init.body as URLSearchParams;
+    gateway.started.push(body);
+    return url.host === "api.stripe.com" ? reply({ id: `cs_${body.get("client_reference_id")}`, url: "https://stripe.example/pay" }) : reply({ status: "SUCCESS", GatewayPageURL: "https://ssl.example/pay" });
+  }
+  if (url.host === "api.stripe.com") {
+    const id = url.pathname.split("/").at(-1)!.slice(3);
+    const paid = gateway.paid.get(id);
+    return reply({ id: `cs_${id}`, client_reference_id: id, status: paid ? "complete" : "open", payment_status: paid ? "paid" : "unpaid", amount_total: paid?.amount, currency: paid?.currency ?? "bdt", payment_intent: "pi_1" });
+  }
+  const id = url.searchParams.get("val_id")?.slice(4) ?? url.searchParams.get("tran_id")!;
+  const paid = gateway.paid.get(id);
+  const found = paid ? { status: "VALID", tran_id: id, amount: (paid.amount / 100).toFixed(2), currency_type: paid.currency ?? "BDT", bank_tran_id: "B1" } : { status: "FAILED", tran_id: id };
+  return reply(url.pathname.includes("merchantTransID") ? { element: [found] } : found);
+});
+
+// Codes are caught here in place of being sent
+const sent = vi.hoisted(() => [] as { channel: string; to: string; text: string }[]);
+vi.mock("../src/utils/notify.js", async (original) => ({
+  ...(await original<object>()),
+  notify: async (channel: string, to: string, { text }: { text: string }) => void sent.push({ channel, to, text }),
+}));
+const codeFor = (to: string) => /code[^\d]*(\d{6})/.exec(sent.filter((s) => s.to === to).at(-1)!.text)![1]!;
 
 const PASSWORD = "Testing123";
 type Agent = ReturnType<typeof request.agent>;
@@ -21,9 +55,17 @@ async function signIn(phone: string, temporary: string) {
   return agent;
 }
 const client = () => request.agent(app).set("x-shebaloy-client", "web");
+const ask = (phone: string, name: string, more: object = {}) => client().post("/api/v1/auth/register").send({ name, phone, gender: "male", dateOfBirth: "1990-05-01", channel: "sms", ...more });
+async function requestId(phone: string) {
+  return (await admin.get("/api/v1/account-requests").query({ search: phone }).expect(200)).body.data.items[0]._id as string;
+}
+/** The whole way in: ask, approval, code, username and password. */
 async function register(phone: string, name: string) {
   const agent = client();
-  await agent.post("/api/v1/auth/register").send({ name, phone, password: PASSWORD, gender: "male", dateOfBirth: "1990-05-01" }).expect(201);
+  await ask(phone, name).expect(201);
+  await admin.post(`/api/v1/account-requests/${await requestId(phone)}/approve`).expect(200);
+  const { ticket } = (await agent.post("/api/v1/auth/code/verify").send({ purpose: "setup", identifier: phone, code: codeFor(phone) }).expect(200)).body.data;
+  await agent.post("/api/v1/auth/setup").send({ ticket, username: name, password: PASSWORD }).expect(201);
   const me = await agent.get("/api/v1/patients/me").expect(200);
   return { agent, id: me.body.data._id as string };
 }
@@ -54,7 +96,7 @@ beforeAll(async () => {
   otherDoctor = await signIn("01710000002", two.temporaryPassword);
   for (const id of [doctorId, otherDoctorId]) await desk.put(`/api/v1/schedules/${id}`).send({ slotMinutes: 20, leaveDates: [addDays(today, 3)], weeklySchedule: DAYS.map((day) => ({ day, start: "09:00", end: "12:00" })) }).expect(200);
   testId = (await admin.post("/api/v1/lab/tests").send({ code: "CBC", name: "Blood count", category: "Blood", price: 40000 }).expect(201)).body.data._id;
-  rafiq = await register("+880 1810-000001", "Rafiq");
+  rafiq = await register("01810000001", "Rafiq");
   salma = await register("01810000002", "Salma");
 });
 afterAll(disconnectDB);
@@ -113,6 +155,127 @@ describe("access", () => {
     const temp = await signIn("01700000009", added.temporaryPassword);
     await admin.delete(`/api/v1/staff/${added.staff._id}`).expect(200);
     await temp.get("/api/v1/auth/me").expect(401);
+  });
+});
+
+describe("accounts", () => {
+  const verify = (purpose: string, identifier: string, code: string) => client().post("/api/v1/auth/code/verify").send({ purpose, identifier, code });
+  const wrongFor = (code: string) => (code === "000000" ? "111111" : "000000");
+
+  it("makes no account before an administrator approves", async () => {
+    await ask("+880 1810-000020", "Waiting").expect(201);
+    await ask("01810000020", "Waiting").expect(409);
+    await ask("01810000001", "Taken").expect(409);
+    await ask("01810000021", "No email", { channel: "email" }).expect(400);
+    const before = sent.length;
+    await client().post("/api/v1/auth/code").send({ purpose: "setup", identifier: "01810000020", channel: "sms" }).expect(200);
+    expect(sent).toHaveLength(before);
+    await desk.get("/api/v1/account-requests").expect(403);
+  });
+  it("lets one administrator decide once, and a rejected person can ask again", async () => {
+    const id = await requestId("01810000020");
+    const results = await Promise.all([admin.post(`/api/v1/account-requests/${id}/reject`).send({ reason: "Test" }), admin.post(`/api/v1/account-requests/${id}/approve`)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    await ask("01810000022", "Again").expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000022")}/reject`).send({}).expect(200);
+    await ask("01810000022", "Again").expect(201);
+  });
+  it("sends the code where the person asked, and stops guessing after five tries", async () => {
+    await ask("01810000023", "Mail", { channel: "email", email: "mail@example.com" }).expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000023")}/approve`).expect(200);
+    const code = codeFor("mail@example.com");
+    for (let i = 0; i < 5; i++) await verify("setup", "mail@example.com", wrongFor(code)).expect(400);
+    await verify("setup", "mail@example.com", code).expect(400);
+  });
+  it("signs in by username, and keeps usernames unique", async () => {
+    await client().post("/api/v1/auth/login").send({ identifier: "RAFIQ", password: PASSWORD }).expect(200);
+    await ask("01810000024", "Twin").expect(201);
+    await admin.post(`/api/v1/account-requests/${await requestId("01810000024")}/approve`).expect(200);
+    const { ticket } = (await verify("setup", "01810000024", codeFor("01810000024")).expect(200)).body.data;
+    const setup = (username: string) => client().post("/api/v1/auth/setup").send({ ticket, username, password: PASSWORD });
+    await setup("rafiq").expect(409);
+    await setup("twin.two").expect(201);
+    await setup("twin.three").expect(400);
+  });
+  it("resets a forgotten password with a code, once, and signs other devices out", async () => {
+    const { agent } = await register("01810000025", "Forgetful");
+    const send = (identifier: string) => client().post("/api/v1/auth/code").send({ purpose: "reset", identifier, channel: "sms" }).expect(200);
+    const unknown = await send("nobody.here");
+    const known = await send("forgetful");
+    expect(known.body).toEqual(unknown.body);
+    const before = sent.length;
+    await send("forgetful");
+    expect(sent).toHaveLength(before);
+    const code = codeFor("01810000025");
+    await verify("setup", "01810000025", code).expect(400);
+    const { ticket } = (await verify("reset", "forgetful", code).expect(200)).body.data;
+    await verify("reset", "forgetful", code).expect(400);
+    await client().post("/api/v1/auth/reset").send({ ticket, password: "Another456" }).expect(200);
+    await client().post("/api/v1/auth/reset").send({ ticket, password: "Another789" }).expect(400);
+    await agent.get("/api/v1/auth/me").expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: PASSWORD }).expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "forgetful", password: "Another456" }).expect(200);
+  });
+});
+
+describe("while SMS is not set up", () => {
+  it("offers email only, and moves an older SMS request to email", async () => {
+    channels.sms = false;
+    try {
+      expect((await client().get("/api/v1/auth/channels").expect(200)).body.data).toEqual({ sms: false, email: true });
+      await ask("01810000041", "By text").expect(400);
+      await client().post("/api/v1/auth/code").send({ purpose: "reset", identifier: "rafiq", channel: "sms" }).expect(400);
+      await models.AccountRequestModel.create({ name: "Older", phone: "01810000042", email: "older@example.com", gender: "male", dateOfBirth: "1990-05-01", channel: "sms" });
+      await admin.post(`/api/v1/account-requests/${await requestId("01810000042")}/approve`).expect(200);
+      expect(sent.at(-1)).toMatchObject({ channel: "email", to: "older@example.com" });
+    } finally {
+      channels.sms = true;
+    }
+  });
+});
+
+describe("credentials page", () => {
+  const accounts = async (agent: Agent, query: object = {}) => (await agent.get("/api/v1/accounts").query(query).expect(200)).body.data.items as { _id: string; phone: string; username?: string }[];
+
+  it("lists every login without anything secret, for administrators only", async () => {
+    for (const agent of [desk, doctor, lab, rafiq.agent]) await agent.get("/api/v1/accounts").expect(403);
+    const [found] = await accounts(admin, { search: "rafiq" });
+    expect(found).toMatchObject({ phone: "01810000001", username: "rafiq" });
+    expect(found).not.toHaveProperty("passwordHash");
+    const all = (await admin.get("/api/v1/accounts/export").query({ role: "patient" }).expect(200)).body.data;
+    expect(all.length).toBeGreaterThan(1);
+    expect(JSON.stringify(all)).not.toMatch(/scrypt|passwordHash/);
+  });
+  it("replaces a password, and signs that person out", async () => {
+    const { agent } = await register("01810000030", "Lost");
+    const [lost] = await accounts(admin, { search: "01810000030" });
+    const access = (await admin.post(`/api/v1/accounts/${lost!._id}/password`).expect(200)).body.data;
+    expect(access).toMatchObject({ name: "Lost", username: "lost", phone: "01810000030" });
+    await agent.get("/api/v1/auth/me").expect(401);
+    await client().post("/api/v1/auth/login").send({ identifier: "lost", password: PASSWORD }).expect(401);
+    const back = (await client().post("/api/v1/auth/login").send({ identifier: "lost", password: access.temporaryPassword }).expect(200)).body.data;
+    expect(back.mustChangePassword).toBe(true);
+  });
+  it("leaves administrators to the super admin, and nobody resets themselves", async () => {
+    const add = async (phone: string) => (await admin.post("/api/v1/staff").send({ name: "Manager", phone, designation: "Manager", loginRole: "admin" }).expect(201)).body.data.temporaryPassword;
+    const manager = await signIn("01700000021", await add("01700000021"));
+    await add("01700000022");
+    const idOf = async (phone: string) => (await accounts(admin, { search: phone }))[0]!._id;
+    const give = async (agent: Agent, phone: string) => agent.post(`/api/v1/accounts/${await idOf(phone)}/password`);
+    expect((await give(manager, "01700000022")).status).toBe(403);
+    expect((await give(manager, "01700000001")).status).toBe(403);
+    expect((await give(manager, "01700000021")).status).toBe(400);
+    expect((await give(admin, "01700000022")).status).toBe(200);
+    // The Staff page follows the same rule
+    const { items } = (await admin.get("/api/v1/staff").query({ search: "01700000022" }).expect(200)).body.data;
+    const other = `/api/v1/staff/${items[0]._id}`;
+    const person = { name: "Manager", phone: "01700000022", designation: "Manager" };
+    await manager.post(`${other}/login`).expect(403);
+    await manager.patch(other).send({ ...person, loginRole: "nurse" }).expect(403);
+    await manager.delete(other).expect(403);
+    await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "admin" }).expect(403);
+    await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "nurse" }).expect(201);
+    await admin.post(`${other}/login`).expect(200);
   });
 });
 
@@ -243,6 +406,91 @@ describe("a full visit, from request to paid bill", () => {
     const report = (await admin.get("/api/v1/reports").query({ from: today, to: today }).expect(200)).body.data;
     expect(report.totals.received).toBe(100000);
     expect(report.byStatus.completed).toBe(1);
+  });
+});
+
+describe("online payment", () => {
+  const newBill = async (unitPrice = 50000) => (await desk.post("/api/v1/billing").send({ patientId: salma.id, extras: [{ description: "Bandage", quantity: 1, unitPrice }] }).expect(201)).body.data._id as string;
+  const start = (agent: Agent, invoiceId: string, by: string) => agent.post("/api/v1/payments").send({ invoiceId, gateway: by });
+  const bill = async (id: string) => (await salma.agent.get(`/api/v1/billing/me/${id}`).expect(200)).body.data;
+  const tranOf = () => (gateway.started.at(-1)!.get("tran_id") ?? gateway.started.at(-1)!.get("client_reference_id"))!;
+  const idOf = async () => (await models.PaymentModel.findOne({ tranId: tranOf() }))!.id as string;
+  const check = async () => salma.agent.post(`/api/v1/payments/${await idOf()}/check`);
+  // SSLCommerz posts from its own site, without our header or login
+  const comeBack = (body: object, where = "return") => request(app).post(`/api/v1/payments/sslcommerz/${where}`).type("form").send(body);
+
+  it("lets only the patient of the bill pay it, for what is due, and tells the gateway nothing medical", async () => {
+    const id = await newBill();
+    await start(rafiq.agent, id, "stripe").expect(404);
+    await start(desk, id, "stripe").expect(403);
+    await start(client(), id, "stripe").expect(401);
+    expect((await start(salma.agent, id, "sslcommerz").expect(201)).body.data.url).toBe("https://ssl.example/pay");
+    expect(gateway.started.at(-1)!.get("total_amount")).toBe("500.00");
+    expect(gateway.started.at(-1)!.toString()).not.toContain("Bandage");
+    await start(salma.agent, id, "stripe").expect(201);
+    expect(gateway.started.at(-1)!.get("line_items[0][price_data][unit_amount]")).toBe("50000");
+    await start(salma.agent, await newBill(500), "sslcommerz").expect(400);
+    // The desk can't write down an online payment by hand
+    await desk.post(`/api/v1/billing/${id}/payments`).send({ amount: 100, method: "online" }).expect(400);
+  });
+  it("believes SSLCommerz, never the browser, and counts a payment once", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "sslcommerz").expect(201);
+    const body = { tran_id: tranOf(), val_id: `val_${tranOf()}`, status: "VALID", amount: "500.00" };
+    await comeBack(body).expect(303);
+    expect((await bill(id)).due).toBe(50000);
+    // A try that failed first can still turn out to be paid
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    const answers = await Promise.all([comeBack(body), comeBack(body, "ipn"), check(), comeBack({ tran_id: tranOf() })]);
+    expect(answers[0]!.headers.location).toBe(`http://localhost:3100/patient-portal/billing/${id}?payment=${await idOf()}`);
+    const paid = await bill(id);
+    expect(paid).toMatchObject({ status: "paid", due: 0, paid: 50000 });
+    expect(paid.payments).toHaveLength(1);
+    expect(paid.payments[0]).toMatchObject({ method: "online", receivedBy: "SSLCommerz", reference: "B1" });
+    expect((await check()).body.data.status).toBe("paid");
+    await start(salma.agent, id, "stripe").expect(409);
+    const logs = await models.AuditLogModel.find({ targetId: id, action: "billing.payment" });
+    expect(logs).toHaveLength(1);
+    await comeBack({ tran_id: "nobody" }).expect(303).expect("location", "http://localhost:3100/patient-portal/billing");
+    await comeBack({}, "ipn").expect(200);
+  });
+  it("takes a Stripe payment, also when the patient closed the page and starts again", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    expect((await check()).body.data.status).toBe("pending");
+    expect((await salma.agent.get(`/api/v1/payments/options/${id}`).expect(200)).body.data).toEqual({ gateways: ["sslcommerz", "stripe"], waiting: await idOf() });
+    await rafiq.agent.post(`/api/v1/payments/${await idOf()}/check`).expect(404);
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    await start(salma.agent, id, "stripe").expect(409);
+    expect((await bill(id)).payments).toHaveLength(1);
+  });
+  it("refuses a wrong amount or currency, and survives a gateway that is down", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    gateway.paid.set(tranOf(), { amount: 100 });
+    expect((await check()).status).toBe(409);
+    gateway.paid.set(tranOf(), { amount: 50000, currency: "usd" });
+    expect((await check()).status).toBe(409);
+    gateway.down = true;
+    expect((await check()).status).toBe(502);
+    await start(salma.agent, id, "sslcommerz").expect(502);
+    gateway.down = false;
+    expect((await bill(id)).due).toBe(50000);
+  });
+  it("shows the desk money that came for a settled bill, until it is given back", async () => {
+    const id = await newBill();
+    await start(salma.agent, id, "stripe").expect(201);
+    await desk.post(`/api/v1/billing/${id}/payments`).send({ amount: 50000, method: "cash" }).expect(200);
+    gateway.paid.set(tranOf(), { amount: 50000 });
+    expect((await check()).body.data.status).toBe("extra");
+    expect(await bill(id)).toMatchObject({ paid: 50000, due: 0 });
+    const extra = (await desk.get(`/api/v1/payments/extra/${id}`).expect(200)).body.data;
+    expect(extra).toHaveLength(1);
+    await salma.agent.get(`/api/v1/payments/extra/${id}`).expect(403);
+    await desk.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(403);
+    await admin.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(200);
+    await admin.post(`/api/v1/payments/${extra[0]._id}/returned`).expect(409);
+    expect((await check()).body.data.status).toBe("returned");
   });
 });
 

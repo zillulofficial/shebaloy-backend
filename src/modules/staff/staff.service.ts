@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { Permission } from "../../config/permissions.js";
+import type { Permission, Role } from "../../config/permissions.js";
 import { AppError } from "../../utils/appError.js";
 import { nextNumber } from "../../utils/counter.js";
 import { paginate, searchFilter } from "../../utils/query.js";
@@ -8,8 +8,14 @@ import { createUser, resetPassword, updateUser } from "../user/user.service.js";
 import { StaffModel } from "./staff.model.js";
 import type { staffListQuery, staffSchema } from "./staff.validator.js";
 
-type Actor = { id: string; permissions: readonly Permission[] };
+type Actor = { id: string; role: Role; permissions: readonly Permission[] };
 type Input = z.infer<typeof staffSchema>;
+
+/** Administrators are left to the super admin: they can't add, change, remove or reset each other. */
+async function assertMayManage(actor: Actor, ...roles: (Role | null | undefined)[]) {
+  if (actor.role !== "super_admin" && roles.some((role) => role === "admin" || role === "super_admin")) throw new AppError(403, "Only a super admin can do this for an administrator");
+  await assertCanAssign(actor.permissions, ...roles);
+}
 
 export function listStaff({ active, search, ...page }: z.infer<typeof staffListQuery>) {
   return paginate(StaffModel, { ...(active && { isActive: active === "true" }), ...searchFilter(search, ["name", "phone", "designation", "staffNo"]) }, { ...page, sort: { name: 1 }, populate: [{ path: "departmentId", select: "name" }] });
@@ -23,7 +29,7 @@ export async function getStaff(id: string) {
 
 /** No actor means the command line, which sets up the first super admin. */
 export async function createStaff(input: Input, actor?: Actor) {
-  if (actor) await assertCanAssign(actor.permissions, input.loginRole);
+  if (actor) await assertMayManage(actor, input.loginRole);
   const staff = await StaffModel.create({ ...input, staffNo: await nextNumber("S") });
   if (!input.loginRole) return { staff };
   try {
@@ -39,7 +45,7 @@ export async function createStaff(input: Input, actor?: Actor) {
 
 export async function updateStaff(id: string, input: Input, actor: Actor) {
   const staff = await getStaff(id);
-  await assertCanAssign(actor.permissions, staff.loginRole, input.loginRole);
+  await assertMayManage(actor, staff.loginRole, input.loginRole);
   let access: { phone: string; temporaryPassword?: string } | undefined;
   if (staff.userId) {
     const isSelf = String(staff.userId) === actor.id;
@@ -60,13 +66,13 @@ export async function updateStaff(id: string, input: Input, actor: Actor) {
 export async function giveLogin(id: string, actor: Actor) {
   const staff = await getStaff(id);
   if (!staff.userId || !staff.loginRole) throw new AppError(400, "Give this person a login role first");
-  await assertCanAssign(actor.permissions, staff.loginRole);
+  await assertMayManage(actor, staff.loginRole);
   return { staff, temporaryPassword: await resetPassword(staff.userId) };
 }
 
 export async function setActive(id: string, isActive: boolean, actor: Actor) {
   const staff = await getStaff(id);
-  await assertCanAssign(actor.permissions, staff.loginRole);
+  await assertMayManage(actor, staff.loginRole);
   if (String(staff.userId) === actor.id) throw new AppError(400, "You cannot remove yourself");
   staff.isActive = isActive;
   await staff.save();

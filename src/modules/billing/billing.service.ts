@@ -82,6 +82,20 @@ export async function collectPayment(id: Id, { amount, method, reference }: z.in
   return getInvoice(id);
 }
 
+type OnlineMoney = { onlineId: Types.ObjectId; amount: number; reference?: string; receivedBy: string };
+/** Money a gateway confirmed. In the same step it is added only if this payment is not on the bill yet, so it can never count twice. */
+export async function collectOnline(id: Id, money: OnlineMoney): Promise<"added" | "already" | "refused"> {
+  const { amount, onlineId } = money;
+  const invoice = await InvoiceModel.findOneAndUpdate(
+    { _id: id, isActive: true, due: { $gte: amount }, "payments.onlineId": { $ne: onlineId } },
+    { $inc: { paid: amount, due: -amount }, $set: { status: "partial" }, $push: { payments: { ...money, method: "online" } } },
+    { returnDocument: "after", runValidators: true },
+  );
+  if (!invoice) return (await InvoiceModel.exists({ _id: id, "payments.onlineId": onlineId })) ? "already" : "refused";
+  if (invoice.due === 0) await InvoiceModel.updateOne({ _id: id, due: 0, isActive: true }, { status: "paid" });
+  return "added";
+}
+
 /** Gives money back and leaves the amount due alone. One step, so two people can never refund more than was paid. */
 export async function refundPayment(id: Id, { amount, method, reason }: z.infer<typeof refundSchema>, refundedBy: string) {
   const invoice = await InvoiceModel.findOneAndUpdate(
