@@ -51,6 +51,7 @@ src/
 - Codes are stored as hashes, work once, allow 5 tries, and go out at most once a minute and 6 times a day for each person. Without keys in `.env`, `utils/notify.ts` prints them in the terminal, but never in production.
 - Someone without an email on their account can't use "Forgot password". Staff give a new temporary password.
 - Passwords are only stored as hashes. Nobody can read one back; staff give a new temporary password instead. `/accounts` (`account.manage`) lists every login for that, and only a super admin can do it for an administrator.
+- An administrator can also make an account at `POST /accounts`: `direct` emails a first password that must be changed at the first sign-in, `verify` emails a setup code. If the email fails, the account stays and the answer says so.
 - `/public` needs no sign-in: hospital details, active doctors, lab prices, and the contact form, which is rate limited.
 
 ## Planned

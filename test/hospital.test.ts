@@ -37,7 +37,10 @@ vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
 const sent = vi.hoisted(() => [] as { channel: string; to: string; text: string }[]);
 vi.mock("../src/utils/notify.js", async (original) => ({
   ...(await original<object>()),
-  notify: async (channel: string, to: string, { text }: { text: string }) => void sent.push({ channel, to, text }),
+  notify: async (channel: string, to: string, { text }: { text: string }) => {
+    if (to.startsWith("bounce")) throw new (await import("../src/utils/appError.js")).AppError(502, "The email could not be sent");
+    sent.push({ channel, to, text });
+  },
 }));
 const codeFor = (to: string) => /code[^\d]*(\d{6})/.exec(sent.filter((s) => s.to === to).at(-1)!.text)![1]!;
 
@@ -276,6 +279,77 @@ describe("credentials page", () => {
     await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "admin" }).expect(403);
     await manager.post("/api/v1/staff").send({ ...person, phone: "01700000023", loginRole: "nurse" }).expect(201);
     await admin.post(`${other}/login`).expect(200);
+  });
+});
+
+describe("accounts made by an administrator", () => {
+  const nurse = { role: "nurse", name: "Nadia", phone: "01700000051", email: "nadia@example.com", designation: "Nurse", shift: "morning" };
+  const patient = { role: "patient", name: "Karim", phone: "01810000051", email: "karim@example.com", gender: "male", dateOfBirth: "1990-05-01" };
+  const create = (agent: Agent, body: object) => agent.post("/api/v1/accounts").send(body);
+  const login = (identifier: string, password: string) => client().post("/api/v1/auth/login").send({ identifier, password });
+
+  it("emails the administrator's password, which must be changed at the first sign-in", async () => {
+    const made = (await create(admin, { ...nurse, mode: "direct", password: "Welcome123" }).expect(201)).body;
+    expect(made.data).toMatchObject({ name: "Nadia", isInvited: false });
+    expect(JSON.stringify(made)).not.toContain("Welcome123");
+    expect(sent.at(-1)).toMatchObject({ channel: "email", to: "nadia@example.com" });
+    expect(sent.at(-1)!.text).toContain("Welcome123");
+    const agent = await signIn("01700000051", "Welcome123");
+    expect((await agent.get("/api/v1/auth/me").expect(200)).body.data.role).toBe("nurse");
+    await login("01700000051", "Welcome123").expect(401);
+    const logs = JSON.stringify((await admin.get("/api/v1/audit-logs").query({ search: "Nadia" }).expect(200)).body);
+    expect(logs).not.toContain("Welcome123");
+  });
+  it("lets an invited person in only with the emailed code", async () => {
+    const made = (await create(admin, { ...patient, mode: "verify" }).expect(201)).body.data;
+    expect(made.isInvited).toBe(true);
+    const code = codeFor("karim@example.com");
+    const [account] = (await admin.get("/api/v1/accounts").query({ search: "karim@example.com" }).expect(200)).body.data.items;
+    expect(account.isInvited).toBe(true);
+    await admin.post(`/api/v1/accounts/${account._id}/invitation`).expect(429);
+    const agent = client();
+    const { ticket } = (await agent.post("/api/v1/auth/code/verify").send({ purpose: "setup", identifier: "01810000051", code }).expect(200)).body.data;
+    const setup = (username: string) => agent.post("/api/v1/auth/setup").send({ ticket, username, password: PASSWORD });
+    await setup("rafiq").expect(409);
+    await setup("karim.k").expect(201);
+    await setup("karim.l").expect(400);
+    await agent.get("/api/v1/patients/me").expect(200);
+    await login("karim.k", PASSWORD).expect(200);
+    await admin.post(`/api/v1/accounts/${account._id}/invitation`).expect(409);
+  });
+  it("lets an administrator give a waiting person a password, which ends the invitation", async () => {
+    await create(admin, { ...patient, phone: "01810000052", email: "late@example.com", mode: "verify" }).expect(201);
+    const code = codeFor("late@example.com");
+    const [account] = (await admin.get("/api/v1/accounts").query({ search: "late@example.com" }).expect(200)).body.data.items;
+    const { temporaryPassword } = (await admin.post(`/api/v1/accounts/${account._id}/password`).expect(200)).body.data;
+    await client().post("/api/v1/auth/code/verify").send({ purpose: "setup", identifier: "late@example.com", code }).expect(400);
+    await login("late@example.com", temporaryPassword).expect(200);
+  });
+  it("keeps the account when the email fails, and says so", async () => {
+    const made = (await create(admin, { ...nurse, phone: "01700000052", email: "bounce@example.com", mode: "direct", password: "Welcome123" }).expect(201)).body.data;
+    expect(made.problem).toBe("The email could not be sent");
+    await login("01700000052", "Welcome123").expect(200);
+  });
+  it("asks for an email and a good password, and refuses details in use without leaving a profile behind", async () => {
+    await create(admin, { ...nurse, phone: "01700000053", email: "", mode: "direct", password: "Welcome123" }).expect(400);
+    await create(admin, { ...nurse, phone: "01700000053", email: "new@example.com", mode: "direct", password: "short" }).expect(400);
+    await create(admin, { ...nurse, phone: "01700000053", mode: "direct", password: "Welcome123" }).expect(409);
+    expect((await admin.get("/api/v1/staff").query({ search: "01700000053" }).expect(200)).body.data.total).toBe(0);
+  });
+  it("leaves administrators to the super admin", async () => {
+    const manager = await signIn("01700000021", (await admin.post(`/api/v1/accounts/${(await admin.get("/api/v1/accounts").query({ search: "01700000021" })).body.data.items[0]._id}/password`).expect(200)).body.data.temporaryPassword);
+    const direct = { ...nurse, mode: "direct", password: "Welcome123" };
+    await create(manager, { ...direct, phone: "01700000054", email: "a@example.com", role: "admin" }).expect(403);
+    await create(manager, { ...direct, phone: "01700000054", email: "a@example.com" }).expect(201);
+    await create(admin, { ...direct, phone: "01700000055", email: "b@example.com", role: "admin" }).expect(201);
+    await create(desk, { ...patient, phone: "01810000055", email: "c@example.com", mode: "verify" }).expect(403);
+  });
+  it("makes a doctor with a profile", async () => {
+    const department = (await admin.get("/api/v1/departments").expect(200)).body.data[0]._id;
+    const doctorInput = { role: "doctor", name: "Dr. New", phone: "01700000056", email: "dr.new@example.com", departmentId: department, specialization: "Medicine", qualifications: "MBBS", bmdcNo: "T-56", experienceYears: 1, consultationFee: 50_000 };
+    await create(admin, { ...doctorInput, mode: "direct", password: "Welcome123" }).expect(201);
+    const agent = await signIn("01700000056", "Welcome123");
+    expect((await agent.get("/api/v1/doctors/me").expect(200)).body.data.bmdcNo).toBe("T-56");
   });
 });
 

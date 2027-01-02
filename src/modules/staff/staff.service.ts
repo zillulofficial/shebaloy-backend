@@ -4,7 +4,7 @@ import { AppError } from "../../utils/appError.js";
 import { nextNumber } from "../../utils/counter.js";
 import { paginate, searchFilter } from "../../utils/query.js";
 import { assertCanAssign } from "../role/role.service.js";
-import { createUser, resetPassword, updateUser } from "../user/user.service.js";
+import { createUser, resetPassword, updateUser, type LoginStart } from "../user/user.service.js";
 import { StaffModel } from "./staff.model.js";
 import type { staffListQuery, staffSchema } from "./staff.validator.js";
 
@@ -28,12 +28,12 @@ export async function getStaff(id: string) {
 }
 
 /** No actor means the command line, which sets up the first super admin. */
-export async function createStaff(input: Input, actor?: Actor) {
+export async function createStaff(input: Input, actor?: Actor, start?: LoginStart) {
   if (actor) await assertMayManage(actor, input.loginRole);
   const staff = await StaffModel.create({ ...input, staffNo: await nextNumber("S") });
   if (!input.loginRole) return { staff };
   try {
-    const { user, temporaryPassword } = await createUser({ name: input.name, phone: input.phone, email: input.email, role: input.loginRole, staffId: staff._id });
+    const { user, temporaryPassword } = await createUser({ ...start, name: input.name, phone: input.phone, email: input.email, role: input.loginRole, staffId: staff._id });
     staff.userId = user._id;
     await staff.save();
     return { staff, phone: staff.phone, temporaryPassword };

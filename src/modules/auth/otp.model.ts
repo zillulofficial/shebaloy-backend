@@ -8,7 +8,7 @@ const otpSchema = new Schema(
   {
     hospitalId: hospitalField,
     purpose: { type: String, enum: OTP_PURPOSES, required: true },
-    // An account request for "setup", a user for "reset"
+    // An account request or an invited user for "setup", a user for "reset"
     targetId: { type: Schema.Types.ObjectId, required: true },
     codeHash: String,
     codeExpiresAt: Date,
