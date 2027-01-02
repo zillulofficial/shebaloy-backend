@@ -9,7 +9,7 @@ import { DocumentModel } from "../document/document.model.js";
 import { LabOrderModel } from "../lab/lab.model.js";
 import { PrescriptionModel } from "../prescription/prescription.model.js";
 import type { UserDoc } from "../user/user.model.js";
-import { createUser, updateUser } from "../user/user.service.js";
+import { createUser, updateUser, type LoginStart } from "../user/user.service.js";
 import { PatientModel } from "./patient.model.js";
 import type { patientListQuery, patientSchema, patientUpdateSchema, profileSchema } from "./patient.validator.js";
 
@@ -21,21 +21,21 @@ export async function createPatient(input: NewPatient) {
 }
 
 /** The desk registers a patient, and can open a portal login at the same time. */
-export async function registerAtDesk({ createLogin, ...input }: z.infer<typeof patientSchema>) {
+export async function registerAtDesk({ createLogin, ...input }: z.infer<typeof patientSchema>, start?: LoginStart) {
   const patient = await createPatient(input);
   if (!createLogin) return { patient };
   try {
-    return { patient, ...(await openLogin(patient.id)) };
+    return { patient, ...(await openLogin(patient.id, start)) };
   } catch (err) {
     await PatientModel.deleteOne({ _id: patient._id });
     throw err;
   }
 }
 
-export async function openLogin(patientId: Id) {
+export async function openLogin(patientId: Id, start?: LoginStart) {
   const patient = await getPatient(patientId);
   if (patient.userId) throw new AppError(409, "This patient already has a login");
-  const { user, temporaryPassword } = await createUser({ name: patient.name, phone: patient.phone, email: patient.email ?? undefined, role: "patient", patientId: patient._id });
+  const { user, temporaryPassword } = await createUser({ ...start, name: patient.name, phone: patient.phone, email: patient.email ?? undefined, role: "patient", patientId: patient._id });
   await PatientModel.updateOne({ _id: patient._id }, { userId: user._id });
   return { phone: user.phone, temporaryPassword };
 }

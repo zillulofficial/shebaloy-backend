@@ -6,7 +6,7 @@ import { imageType } from "../../utils/fileType.js";
 import { paginate, searchFilter } from "../../utils/query.js";
 import { AppointmentModel } from "../appointment/appointment.model.js";
 import { DepartmentModel } from "../department/department.model.js";
-import { createUser, updateUser } from "../user/user.service.js";
+import { createUser, updateUser, type LoginStart } from "../user/user.service.js";
 import { DoctorModel } from "./doctor.model.js";
 import type { doctorListQuery, doctorProfileSchema, doctorSchema } from "./doctor.validator.js";
 
@@ -28,11 +28,11 @@ async function checkDepartment(id: string) {
   if (!(await DepartmentModel.exists({ _id: id, isActive: true }))) throw new AppError(400, "Choose an active department");
 }
 
-export async function createDoctor(input: z.infer<typeof doctorSchema>) {
+export async function createDoctor(input: z.infer<typeof doctorSchema>, start?: LoginStart) {
   await checkDepartment(input.departmentId);
   const doctor = await DoctorModel.create({ ...input, doctorNo: await nextNumber("D") });
   try {
-    const { user, temporaryPassword } = await createUser({ name: input.name, phone: input.phone, email: input.email, role: "doctor", doctorId: doctor._id });
+    const { user, temporaryPassword } = await createUser({ ...start, name: input.name, phone: input.phone, email: input.email, role: "doctor", doctorId: doctor._id });
     doctor.userId = user._id;
     await doctor.save();
     return { doctor, temporaryPassword };
