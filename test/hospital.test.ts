@@ -353,6 +353,57 @@ describe("accounts made by an administrator", () => {
   });
 });
 
+describe("deleting an account for good", () => {
+  const idOf = async (phone: string) => (await admin.get("/api/v1/accounts").query({ search: phone }).expect(200)).body.data.items[0]?._id as string;
+  const nurse = { role: "nurse", name: "Gone", phone: "01700000061", email: "gone@example.com", designation: "Nurse", shift: "morning", mode: "direct", password: "Welcome123" };
+
+  it("takes a closed staff account and its profile away, and frees the number and email", async () => {
+    await admin.post("/api/v1/accounts").send(nurse).expect(201);
+    const agent = await signIn(nurse.phone, nurse.password);
+    const staffId = (await admin.get("/api/v1/staff").query({ search: nurse.phone }).expect(200)).body.data.items[0]._id;
+    await admin.delete(`/api/v1/staff/${staffId}`).expect(200);
+    await admin.post("/api/v1/accounts").send(nurse).expect(409);
+    const id = await idOf(nurse.phone);
+    expect((await admin.delete(`/api/v1/accounts/${id}`).expect(200)).body.data.profileKept).toBe(false);
+    await agent.get("/api/v1/auth/me").expect(401);
+    expect((await admin.get("/api/v1/staff").query({ search: nurse.phone }).expect(200)).body.data.total).toBe(0);
+    await admin.delete(`/api/v1/accounts/${id}`).expect(404);
+    await admin.post("/api/v1/accounts").send(nurse).expect(201);
+  });
+  it("works on an active administrator, but only for a super admin and never on yourself", async () => {
+    await admin.post("/api/v1/accounts").send({ ...nurse, role: "admin", phone: "01700000062", email: "boss@example.com" }).expect(201);
+    const manager = await signIn("01700000062", nurse.password);
+    await manager.delete(`/api/v1/accounts/${await idOf(nurse.phone)}`).expect(403);
+    await desk.delete(`/api/v1/accounts/${await idOf(nurse.phone)}`).expect(403);
+    await admin.delete(`/api/v1/accounts/${await idOf("01700000001")}`).expect(400);
+    await admin.delete(`/api/v1/accounts/${await idOf("01700000062")}`).expect(200);
+    await manager.get("/api/v1/dashboard").expect(401);
+  });
+  it("keeps a doctor and a patient with appointments, without a login", async () => {
+    const departmentId = (await admin.get("/api/v1/departments").expect(200)).body.data[0]._id;
+    const made = (await admin.post("/api/v1/doctors").send({ name: "Dr. Leaving", phone: "01700000063", departmentId, specialization: "Medicine", qualifications: "MBBS", bmdcNo: "T-63", experienceYears: 1, consultationFee: 50_000 }).expect(201)).body.data;
+    const leaving = made.doctor._id as string;
+    const visitor = await register("01810000063", "visitor");
+    const appointment = await models.AppointmentModel.create({ appointmentNo: "A-DELETE", patientId: visitor.id, doctorId: leaving, departmentId, date: addDays(today, 9), time: "09:00", reason: "Fever", fee: 50_000, bookedBy: "desk", status: "confirmed" });
+
+    expect((await admin.delete(`/api/v1/accounts/${await idOf("01700000063")}`).expect(200)).body.data).toEqual({ profileKept: true, openAppointments: 1 });
+    expect((await admin.get(`/api/v1/doctors/${leaving}`).expect(200)).body.data.isActive).toBe(false);
+    await client().post("/api/v1/auth/login").send({ identifier: "01700000063", password: made.temporaryPassword }).expect(401);
+
+    expect((await admin.delete(`/api/v1/accounts/${await idOf("01810000063")}`).expect(200)).body.data.profileKept).toBe(true);
+    await visitor.agent.get("/api/v1/patients/me").expect(401);
+    await admin.get(`/api/v1/patients/${visitor.id}`).expect(200);
+
+    // Both can come back later with a new login
+    await admin.post(`/api/v1/doctors/${leaving}/restore`).expect(200);
+    const again = (await admin.post(`/api/v1/doctors/${leaving}/login`).expect(200)).body.data.temporaryPassword;
+    await signIn("01700000063", again);
+    await appointment.deleteOne();
+    await admin.delete(`/api/v1/accounts/${await idOf("01700000063")}`).expect(200);
+    await admin.get(`/api/v1/doctors/${leaving}`).expect(404);
+  });
+});
+
 describe("booking", () => {
   it("gives one slot to one patient, even when two book at the same moment", async () => {
     const results = await Promise.all([book(rafiq.agent, "09:00"), book(salma.agent, "09:00")]);
