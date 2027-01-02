@@ -6,7 +6,7 @@ import { imageType } from "../../utils/fileType.js";
 import { paginate, searchFilter } from "../../utils/query.js";
 import { AppointmentModel } from "../appointment/appointment.model.js";
 import { DepartmentModel } from "../department/department.model.js";
-import { createUser, updateUser, type LoginStart } from "../user/user.service.js";
+import { createUser, resetPassword, updateUser, type LoginStart } from "../user/user.service.js";
 import { DoctorModel } from "./doctor.model.js";
 import type { doctorListQuery, doctorProfileSchema, doctorSchema } from "./doctor.validator.js";
 
@@ -49,6 +49,15 @@ export async function updateDoctor(id: Id, input: z.infer<typeof doctorSchema> |
   doctor.set({ ...input, email: input.email });
   await doctor.save();
   return getDoctor(id);
+}
+
+/** A new temporary password. A doctor whose login was deleted gets a new login. */
+export async function giveLogin(id: Id) {
+  const doctor = await getDoctor(id);
+  if (doctor.userId) return { doctor, temporaryPassword: await resetPassword(doctor.userId) };
+  const { user, temporaryPassword } = await createUser({ name: doctor.name, phone: doctor.phone, email: doctor.email ?? undefined, role: "doctor", doctorId: doctor._id });
+  await DoctorModel.updateOne({ _id: doctor._id }, { userId: user._id });
+  return { doctor, temporaryPassword };
 }
 
 /** Without a picture, the photo is removed. */
