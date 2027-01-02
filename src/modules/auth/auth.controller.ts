@@ -34,7 +34,7 @@ export const setup: RequestHandler = async (req, res) => {
   const user = await service.setupAccount(setupSchema.parse(req.body));
   await service.startSession(res, user, false);
   req.user = user;
-  await audit(req, "auth.register", "Created a patient account", { type: "user", id: user.id });
+  await audit(req, "auth.register", "Set up their account", { type: "user", id: user.id });
   sendSuccess(res, await service.publicUser(user), "Your account is ready", 201);
 };
 

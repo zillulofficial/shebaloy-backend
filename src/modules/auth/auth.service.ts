@@ -1,4 +1,5 @@
 import type { Response } from "express";
+import type { Types } from "mongoose";
 import type { z } from "zod";
 import { AppError } from "../../utils/appError.js";
 import { sessionLifetimeMs, setSessionCookie } from "../../utils/cookies.js";
@@ -46,10 +47,14 @@ function accountFilter(identifier: string) {
 }
 
 const openRequest = (identifier: string) => AccountRequestModel.findOne({ ...accountFilter(identifier), status: "approved" });
+/** Someone an administrator made an account for, who has not entered the code yet. */
+const invited = (identifier: string) => UserModel.findOne({ ...accountFilter(identifier), isInvited: true, isActive: true });
 
 /** Sends a code when there is something to send it to, and never says when there is not. */
 export async function sendAccountCode({ purpose, identifier, channel }: z.infer<typeof sendCodeSchema>) {
   if (purpose === "setup") {
+    const guest = await invited(identifier);
+    if (guest?.email) return void (await sendCode({ purpose, targetId: guest._id, channel: "email", to: guest.email }));
     const request = await openRequest(identifier);
     if (request) await sendSetupCode(request);
     return;
@@ -60,13 +65,27 @@ export async function sendAccountCode({ purpose, identifier, channel }: z.infer<
 }
 
 export async function verifyAccountCode({ purpose, identifier, code }: z.infer<typeof verifyCodeSchema>) {
-  const target = purpose === "setup" ? await openRequest(identifier) : await UserModel.findOne({ ...accountFilter(identifier), isActive: true });
+  const target = purpose === "setup" ? ((await invited(identifier)) ?? (await openRequest(identifier))) : await UserModel.findOne({ ...accountFilter(identifier), isActive: true });
   return { ticket: await verifyCode(purpose, target?._id, code) };
 }
 
-/** Makes the patient and the login of an approved request. */
+/** An invited person chooses a username and password. Returns null when the ticket is not from an invitation. */
+async function acceptInvitation(userId: Types.ObjectId, username: string, password: string) {
+  const open = { _id: userId, isInvited: true, isActive: true };
+  if (!(await UserModel.exists(open))) return null;
+  await assertUsernameFree(username);
+  return UserModel.findOneAndUpdate(open, { $set: { username, passwordHash: await hashPassword(password), isInvited: false, mustChangePassword: false, failedLogins: 0 }, $unset: { lockedUntil: 1 } }, { returnDocument: "after" });
+}
+
+/** Finishes an invited account, or makes the patient and the login of an approved request. */
 export async function setupAccount({ ticket, username, password }: z.infer<typeof setupSchema>) {
-  const request = await AccountRequestModel.findOne({ _id: await readTicket("setup", ticket), status: "approved" });
+  const targetId = await readTicket("setup", ticket);
+  const guest = await acceptInvitation(targetId, username, password);
+  if (guest) {
+    await dropTicket(ticket);
+    return guest;
+  }
+  const request = await AccountRequestModel.findOne({ _id: targetId, status: "approved" });
   if (!request) throw new AppError(409, "This account is already set up. Please sign in.");
   const { name, phone, gender, dateOfBirth } = request;
   const email = request.email ?? undefined;
@@ -90,7 +109,7 @@ export async function resetWithCode({ ticket, password }: z.infer<typeof resetSc
   const passwordHash = await hashPassword(password);
   // The ticket works once
   if (!(await dropTicket(ticket)).deletedCount) throw new AppError(400, "This code was already used");
-  const user = await UserModel.findOneAndUpdate({ _id: userId, isActive: true }, { $set: { passwordHash, mustChangePassword: false, failedLogins: 0 }, $unset: { lockedUntil: 1 } }, { returnDocument: "after" });
+  const user = await UserModel.findOneAndUpdate({ _id: userId, isActive: true }, { $set: { passwordHash, mustChangePassword: false, isInvited: false, failedLogins: 0 }, $unset: { lockedUntil: 1 } }, { returnDocument: "after" });
   if (!user) throw new AppError(403, "This account is closed. Please contact the hospital.");
   // Whoever knew the old password is signed out
   await SessionModel.deleteMany({ userId });

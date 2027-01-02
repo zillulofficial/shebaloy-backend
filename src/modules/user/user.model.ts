@@ -18,6 +18,8 @@ const userSchema = new Schema(
     staffId: { type: Schema.Types.ObjectId, ref: "Staff" },
     isActive: { type: Boolean, default: true },
     mustChangePassword: { type: Boolean, default: false },
+    // Made by an administrator, and still waiting for the person to enter the emailed code
+    isInvited: { type: Boolean, default: false },
     failedLogins: { type: Number, default: 0 },
     lockedUntil: Date,
     lastLoginAt: Date,

@@ -3,8 +3,9 @@ import { authenticate, authorize, currentUser } from "../../middlewares/auth.mid
 import { sendSuccess } from "../../utils/apiResponse.js";
 import { idParam } from "../../utils/query.js";
 import { audit } from "../audit-log/auditLog.service.js";
+import { createAccount, sendInvitation } from "./account.service.js";
 import * as service from "./user.service.js";
-import { accountExportQuery, accountListQuery } from "./user.validator.js";
+import { accountExportQuery, accountListQuery, newAccountSchema } from "./user.validator.js";
 
 /** Every login of the hospital. A password can be replaced here, but never read. */
 const router = Router();
@@ -19,6 +20,20 @@ router.get("/export", async (req, res) => {
   const accounts = await service.exportAccounts(accountExportQuery.parse(req.query));
   await audit(req, "account.export", `Exported the account list (${accounts.length} accounts)`);
   sendSuccess(res, accounts);
+});
+
+/** The account stands even when the email fails: the answer says so, and the administrator hands over the details. */
+router.post("/", async (req, res) => {
+  const { user, problem } = await createAccount(newAccountSchema.parse(req.body), currentUser(req), req.permissions ?? []);
+  await audit(req, "account.create", `Created an account for ${user.name} (${user.role})${user.isInvited ? ", to be verified by email" : ""}`, { type: "user", id: user.id });
+  sendSuccess(res, { name: user.name, phone: user.phone, email: user.email, isInvited: user.isInvited, problem }, "Account created", 201);
+});
+
+router.post("/:id/invitation", async (req, res) => {
+  const user = await service.getManageable(idParam(req.params), currentUser(req), req.permissions ?? []);
+  await sendInvitation(user);
+  await audit(req, "account.invite", `Sent ${user.name} a new setup code`, { type: "user", id: user.id });
+  sendSuccess(res, null, "Code sent");
 });
 
 router.post("/:id/password", async (req, res) => {
