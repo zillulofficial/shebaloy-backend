@@ -4,7 +4,6 @@ import { sendSuccess } from "../../utils/apiResponse.js";
 import { AppError } from "../../utils/appError.js";
 import { idParam } from "../../utils/query.js";
 import { audit } from "../audit-log/auditLog.service.js";
-import { resetPassword } from "../user/user.service.js";
 import * as service from "./doctor.service.js";
 import { doctorListQuery, doctorProfileSchema, doctorSchema } from "./doctor.validator.js";
 
@@ -51,8 +50,7 @@ export const remove = activate(false);
 export const restore = activate(true);
 
 export const login: RequestHandler = async (req, res) => {
-  const doctor = await service.getDoctor(idParam(req.params));
-  const temporaryPassword = await resetPassword(doctor.userId!);
+  const { doctor, temporaryPassword } = await service.giveLogin(idParam(req.params));
   await audit(req, "doctor.login", `Gave ${doctor.name} a temporary password`, { type: "doctor", id: doctor.id });
   sendSuccess(res, { phone: doctor.phone, temporaryPassword }, "Temporary password ready");
 };
